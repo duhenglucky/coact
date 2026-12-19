@@ -1,0 +1,11 @@
+{
+  "objective": "Implement export function normalizeTaskIds(value) in one dependency-free ES module.",
+  "filename": "normalize-task-ids.mjs",
+  "criteria": [
+    "Input must be an array containing only strings. Throw TypeError for a non-array or any non-string element, including sparse array holes.",
+    "Trim each string, remove empty strings, deduplicate while preserving first-occurrence order. IDs are case-sensitive.",
+    "Do not mutate the input. Treat identifiers such as __proto__ and constructor as ordinary strings.",
+    "Export normalizeTaskIds as a named function. Do not import anything, access files, use network or execute code at module load.",
+    "Return source through submit_for_review and explicitly request Codex review. Do not claim tests ran."
+  ]
+}

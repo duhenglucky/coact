@@ -1,0 +1,2 @@
+# Coact is installed through `npm run install:codex` at user level.
+# Do not define a second standalone Coact MCP server here: use the plugin.

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Coact · 本机协同</title>
+<!-- coact:local-file-only -->
+<style>
+html[data-coact-file] body{margin:0;padding:32px;font:16px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;color:#253448;background:#f4f7fc}
+html[data-coact-file] #coact-design{display:none!important}
+html[data-coact-file] #coact-file-entry{display:block!important;max-width:560px;margin:12vh auto;padding:28px;background:#fff;border:1px solid #dce4ed;border-radius:14px}
+html[data-coact-file] #coact-file-entry h1{margin:0 0 16px;font-size:28px}
+html[data-coact-file] #coact-file-entry a{color:#255ea8}
+</style>
+<script>
+if (location.protocol === 'file:') {
+  document.documentElement.setAttribute('data-coact-file', '');
+  const target = new URL('http://127.0.0.1:59595/');
+  target.search = location.search;
+  target.hash = location.hash;
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('coact-file-link').href = target.href;
+  });
+  location.replace(target.href);
+}
+</script>
+<!-- /coact:local-file-only -->
+<link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body>
+<!-- coact:local-file-only -->
+<main id="coact-file-entry" hidden>
+  <h1>Coact</h1>
+  <p>正在连接本机工作台…</p>
+  <p><a id="coact-file-link" href="http://127.0.0.1:59595/">打开本机工作台</a></p>
+  <p>如果服务尚未启动，请在 Coact 项目目录运行 <code>npm run web</code>。</p>
+</main>
+<!-- /coact:local-file-only -->
+<div id="coact-design">
+<header class="co-top"><a class="co-brand" href="/" aria-label="Coact 协作总览"><span class="co-mark">c↗</span><strong>coact</strong><span class="co-local">本机协同</span></a><div class="co-top-actions"><span class="co-demo"><span class="co-dot"></span>真实任务 · 实时记录</span><button class="co-button co-design-button" data-page="system" aria-pressed="false">协作设计</button><button id="refresh" class="co-button" aria-label="刷新协作记录">刷新</button></div></header>
+<div class="co-shell">
+<aside class="co-sidebar"><div class="co-sidebar-content"><nav aria-label="工作台导航">
+<a class="co-nav" href="/"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>协作总览</a>
+<button class="co-nav" data-page="live" aria-pressed="false"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M6 9v9h9M9 6h9v9"/></svg>协同现场</button>
+<button class="co-nav" data-page="handoff" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M14 14H5l-3 3V4h15v7M10 17v3h9l3 2V10h-3"/></svg>任务详情</button>
+<button class="co-nav" data-page="approvals" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6zM8 11l3 3 5-5"/></svg>等待你决定<span id="approval-count" class="co-count" hidden></span></button>
+<button class="co-nav" data-page="agents" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M6 8h12v6a6 6 0 0 1-12 0zm6 12v3"/></svg>Agent 接入</button>
+<button class="co-nav" data-page="usage" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 20V10m8 10V4m8 16v-7M2 22h20"/></svg>用量统计</button>
+<button class="co-nav" data-page="storage" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg>存储管理</button>
+<button class="co-nav" data-page="settings" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>项目设置</button>
+</nav><section class="co-run-section" aria-labelledby="run-list-title"><h2 id="run-list-title">当前协作</h2><div id="run-filters" class="co-run-filters" role="group" aria-label="筛选当前协作列表"></div><p id="run-filter-scope" class="co-run-scope" aria-live="polite">正在读取协作总量…</p><ul id="run-list" class="co-run-list" aria-label="协作任务列表"></ul><button id="more-runs" class="co-button co-more-runs" type="button" hidden>加载更多</button></section></div><div class="co-sidebar-note"><span class="co-dot"></span>任务留在本机<br><span>模型服务由原应用提供</span></div></aside>
+<main class="co-main"><p id="error" class="co-error-bar" role="alert" hidden></p>
+<div id="reading-update" class="co-reading-update" role="status" hidden><span>有新进展 · 阅读中的内容暂不更新</span><button id="apply-reading-update" class="co-button" type="button">查看更新</button></div>
+<div class="co-project-head"><div><div id="overline" class="co-overline">本机任务 / 任务详情</div><div class="co-title-row"><h1 id="title">任务详情</h1><button id="rename-run" class="co-button" type="button" hidden>修改标题</button></div><p id="subtitle" class="co-sub">分派、接单、交付与 review，每次交接都有接收方与回执。</p></div></div>
+<section id="storage-content" data-panel="storage" hidden><div id="storage-manager"></div></section>
+<section id="home-content" hidden><div class="co-home-heading"><strong id="home-total">正在读取协作总量…</strong><span class="co-quiet">按创建时间从新到旧</span></div><div id="home-runs" class="co-home-runs"></div><button id="home-more-runs" class="co-button" type="button" hidden>加载更多</button></section>
+<div id="empty" class="co-empty" hidden>还没有协作任务。在 Agent 聊天中选择 Coact，发送第一个需求，过程与结果会保存在这里。</div>
+<div id="run-content">
+<section id="attention-guide" class="co-attention-guide" aria-label="当前阻塞与处理指引" hidden></section>
+<section data-panel="handoff">
+<div class="co-handoff-picker"><label for="handoff-task">查看交接</label><select id="handoff-task"><option value="">整个协作</option></select></div><p id="handoff-task-summary" class="co-quiet"></p>
+<details id="run-description" class="co-description"><summary>完整任务说明</summary><pre id="run-objective"></pre></details>
+<div class="co-members" aria-label="本次协作成员"><div class="co-leader"><span class="co-member-label">Leader</span><strong id="handoff-leader"></strong><span class="co-member-role">协调 · 验收</span></div><div class="co-participants"><span class="co-member-label">参与者</span><div id="handoff-participants" class="co-member-chips"></div></div></div>
+<div class="co-handoff-summary"><div><strong id="phase"></strong><p id="status-note"></p></div><span id="version" class="co-quiet"></span></div>
+<section id="verification-progress" class="co-verification" aria-label="分层验证进度"></section>
+<div class="co-handoff-grid"><section aria-label="Agent 之间的交接记录"><div class="co-panel-head"><h3 id="timeline-title">关键交互</h3><button type="button" id="show-raw" class="co-button co-record-toggle" aria-pressed="false">全部记录</button></div><p id="handoff-count" class="co-chat-intro"></p><div id="timeline"></div><button id="more-events" class="co-button" hidden>加载后续记录</button></section>
+<aside class="co-handoff-side" aria-label="当前交接与下一步"><div id="next-action"></div></aside></div>
+</section>
+<section data-panel="live" hidden><div class="co-project-meta"><span id="leader"></span><span id="task-summary"></span><span id="status" class="co-status co-active"></span></div><div class="co-live-grid"><section class="co-task-list"><div class="co-panel-head"><h3>任务与约定</h3></div><div id="tasks"></div><div class="co-list-foot">集成前统一验证<br><span>执行完成后仍需独立验收。</span></div></section><section><div class="co-panel-head"><h3>成果与验收</h3><span class="co-quiet">每次提交均保留原版本</span></div><div id="results"></div></section></div></section>
+<section data-panel="approvals" hidden><div id="approval-items"></div></section>
+<section data-panel="usage" hidden><div id="usage-content" aria-live="polite"></div></section>
+<section data-panel="settings" hidden>
+<section class="co-permission-card" aria-labelledby="permission-title">
+<p id="permission-project" class="co-quiet"></p>
+<div class="co-permission-row"><div><h2 id="permission-title">完全访问</h2><p>允许此项目使用当前用户权限执行命令。</p></div><button id="full-access-toggle" class="co-switch" type="button" role="switch" aria-checked="false" aria-label="完全访问" aria-describedby="permission-state" disabled><span></span></button></div>
+<p id="permission-state" class="co-permission-state" role="status">正在读取项目设置…</p>
+<p class="co-quiet">开启后，Coact 不再逐条请求本项目命令授权；原生 Agent 的拒绝和询问规则仍然有效。关闭会停止后续完全访问命令，并请求停止原生开发会话；已运行的独立验证命令继续执行，实际进程状态另行核对。</p>
+<div id="permission-confirmation" class="co-permission-confirmation" role="group" aria-labelledby="permission-confirm-title" hidden>
+<h3 id="permission-confirm-title">开启完全访问？</h3>
+<p>此项目的命令将使用你的当前用户权限，可访问文件、网络和本机服务，也可能修改或删除项目外文件。请仅对可信项目开启。</p>
+<div class="co-actions"><button id="permission-confirm" class="co-button co-primary" type="button">开启完全访问</button><button id="permission-cancel" class="co-button" type="button">取消</button></div>
+</div>
+</section>
+</section>
+<section data-panel="agents" hidden><div id="agents" class="co-agent-grid"></div><div class="co-connection"><h3>从原有应用接入</h3><p>发起方使用公开插件／MCP；被调用方使用公开 CLI。执行者无需另装宿主插件。CLI 可用不代表账号和模型请求已经验证。</p><p>预留接入的应用会标注适配状态，暂时无法接单。</p></div></section>
+<section data-panel="system" hidden><div class="co-system-grid"><section class="co-system-block"><h3>一个任务的完整路径</h3><ol class="co-steps"><li><strong>明确约定</strong><span>目标、范围、依赖、验收标准</span></li><li><strong>独立执行</strong><span>独立工作副本，按约定分工</span></li><li><strong>提交成果</strong><span>冻结版本，向负责人请求 review</span></li><li><strong>独立验收</strong><span>检查实际源码，保存验证证据，通过或返工</span></li><li><strong>集成验证</strong><span>保留用户并发改动，核对最终交付</span></li></ol></section><section class="co-system-block"><h3>非侵入式的本机协作</h3><div class="co-layer">原有 Agent 应用<span>插件 · Skill · MCP / CLI</span></div><div class="co-connector">↓</div><div class="co-layer co-layer-accent">Coact 本机服务<span>任务 · 交接 · 调度 · 授权 · 验收证据</span></div><div class="co-connector">↓</div><div class="co-layer">独立工作区与本机记录<span>代码及文件 · 不可变成果 · SQLite</span></div></section></div><div class="co-principles"><div><strong>从哪里发起，谁负责验收</strong><p>查询不会自动转移负责人，执行者不能自验收。</p></div><div><strong>长任务不设执行时限</strong><p>事件通知与定期查询跟进。无新进度只提示核查，不自动终止。</p></div><div><strong>项目权限由你选择</strong><p>可信项目可开启完全访问；受控模式保留必要的操作授权。</p></div></div></section>
+</div>
+<div id="feedback" class="co-feedback" role="status">正在读取本机真实记录…</div>
+</main></div></div></body></html>

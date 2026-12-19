@@ -1,0 +1,19 @@
+{
+  "name": "coact",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "test": "node --import ./test/private-runtime.mjs --test test/*.test.mjs",
+    "coact": "node src/cli.mjs",
+    "demo": "node src/cli.mjs demo",
+    "codex": "node scripts/codex-with-coact.mjs",
+    "install:codex": "node scripts/install-codex.mjs",
+    "install:claude": "node scripts/install-claude.mjs",
+    "install:antigravity": "node scripts/install-antigravity.mjs",
+    "check:codex": "node scripts/check-codex.mjs",
+    "web": "node scripts/web.mjs",
+    "service": "node scripts/service.mjs"
+  }
+}
