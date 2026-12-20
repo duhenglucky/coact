@@ -42,7 +42,11 @@ test('new host cannot start work on an older busy service that would ignore new 
     throw error;
   }
   process.env.COACT_DATA_DIR = data;
-  const { invoke } = await import(pathToFileURL(join(runtime, 'src/runtime/client.mjs')));
+  const { invoke, compatibleService } = await import(pathToFileURL(join(runtime, 'src/runtime/client.mjs')));
+  assert.equal(compatibleService({built_at:100,installation_directory:runtime}),false);
+  assert.equal(compatibleService({built_at:200,installation_directory:'/other'}),false);
+  assert.equal(compatibleService({built_at:200,installation_directory:runtime}),true);
+  assert.equal(compatibleService({built_at:201,installation_directory:'/newer'}),true);
   const who = { role: 'leader', agent: 'codex', session: 'fixture' };
   await assert.rejects(invoke('start', { verification_plan: { gates: [] } }, who), /update is waiting for active work/);
   assert.equal(calls.includes('start'), false, 'No new contract reaches the old service');

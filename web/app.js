@@ -1,3 +1,5 @@
+import { openPreferences } from './preferences.js';
+import { renderDesign } from './design.js';
 import { displayTitle, cleanTitle, eventTaskTitle } from './titles.js';
 import { attentionGuide } from './attention.js';
 import { renderUsage } from './usage.js';
@@ -45,7 +47,7 @@ function readingDetails() {
   return !!selection && !selection.isCollapsed && !!selected?.closest('main') && visible(selected);
 }
 function updateReadingNotice() {
-  $('reading-update').hidden = !runUpdatePending && !usageUpdatePending;
+  $('reading-update').hidden = isGlobal() || (!runUpdatePending && !usageUpdatePending);
 }
 const filterLabels = { all: '全部', active: '进行中', review: '待验收', attention: '需处理', done: '已结束' };
 const names = { codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity', workbuddy: 'WorkBuddy', officeagent: 'Office Agent', customagent: 'Custom Agent', coact: 'Coact', user: '你' };
@@ -87,8 +89,21 @@ async function readHistoryPage(run, scope) {
 async function send(path,body){return api(path,{method:'POST',headers:{'content-type':'application/json','x-coact-csrf':csrf},body:JSON.stringify(body)});}
 function button(text,action,primary=false){const b=el('button',text,'co-button'+(primary?' co-primary':''));b.type='button';b.onclick=async()=>{b.disabled=true;try{await action();await refresh();}catch(e){fail(e);}finally{b.disabled=false;}};return b;}
 function syncFilterParam(url){if(runFilter!=='all')url.searchParams.set('filter',runFilter);else url.searchParams.delete('filter');}
+let designRequest = 0;
+async function loadDesign() {
+  const request = ++designRequest;
+  const root = $('design-guide');
+  try {
+    const data = await api('/api/design' + (runId ? '?run=' + encodeURIComponent(runId) : ''));
+    if (request === designRequest && page === 'system') renderDesign(root, data, runId);
+  } catch (error) {
+    if (request === designRequest && page === 'system') root.textContent = '读取协作设计失败，请刷新重试。' + error.message;
+  }
+}
+function isGlobal() { return ['storage','system','preferences'].includes(page); }
 function showPage(next){
-  if(!['home','live','handoff','approvals','agents','settings','system','usage','storage'].includes(next))next=runId?'handoff':'home';
+  if(!['home','live','handoff','approvals','agents','settings','system','usage','storage','preferences'].includes(next))next=runId?'handoff':'home';
+  const leavingGuide = isGlobal() && !['storage','system','preferences'].includes(next);
   page=next;
   document.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==page);
   document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.page===page)));
@@ -97,13 +112,35 @@ function showPage(next){
   else{url.searchParams.set('view',page);if(runId)url.searchParams.set('run',runId);}
   syncFilterParam(url);syncTaskParam(url);history.replaceState(null,'',url);
   $('home-content').hidden=page!=='home';
-  const globalPage=['agents','system'].includes(page);
-  $('run-content').hidden=page==='home'||page==='storage'||(!currentRun&&!globalPage);
+  const globalPage=['agents','system','preferences'].includes(page);
+  $('run-content').hidden=isGlobal()||page==='home'||(!currentRun&&!globalPage);
   $('empty').hidden=page==='home'||page==='storage'||!!currentRun||globalPage;
+  $('feedback').hidden = page === 'system' || page === 'preferences';
+  if(page==='preferences')openPreferences($('preferences'));
+  updateReadingNotice();
+  if(page==='system')loadDesign();
+  if(leavingGuide && runId && !currentRun)refresh(true);
   if(page==='storage')openStorage($('storage-manager'));
   heading();if(page==='agents')loadAgents();if(page==='usage'&&currentRun)loadUsage(currentRun).catch(fail);
 }
-function heading(){const run=currentRun;const titles={storage:'存储管理',home:'协作总览',live:run?displayTitle(run):'协同现场',handoff:run?displayTitle(run):'任务详情',approvals:'等待你决定',agents:'你的 Agent 工具箱',settings:'项目设置',usage:'用量统计',system:'分工清楚，结果有据'};const subtitles={storage:'查看本机空间占用，回收已结束协作的临时副本。',home:'从这里查看所有协作、任务交接与交付结果。',live:'查看任务约定、不可变成果和独立验收证据。',handoff:'分派、接单、交付与 review，每次交接都有接收方与回执。',approvals:'查看待确认的操作；项目执行权限在项目设置中管理。',agents:'查看各应用的任务分派、执行和验收能力。',settings:'一个开关，选择此项目的执行权限。',usage:'按协作、项目、Agent 和模型查看已上报的 Token 消耗。',system:'Agent 做判断；Coact 保存状态、调度任务并执行边界。'};$('title').textContent=titles[page];document.title=(run?displayTitle(run)+' · ':'')+'Coact';$('rename-run').hidden=!run||!['live','handoff'].includes(page);const task=selectedTask(run);$('run-objective').textContent=task?task.objective+'\n\n验收条件：\n'+task.criteria.join('\n'):run?.objective||'';$('subtitle').textContent=subtitles[page];$('overline').textContent=run?'本机项目 / '+run.workspace.split('/').filter(Boolean).at(-1)+' / '+(page==='handoff'?'任务详情':'协作记录'):'本机协同 / 真实数据';}
+function heading(){
+  if (page === 'preferences') {
+    $('title').textContent = '全局设置';
+    document.title = '全局设置 · Coact';
+    $('overline').textContent = 'Coact / 本机配置';
+    $('subtitle').textContent = '设置新协作的默认值。当前协作的并发度和各项目的完全访问授权保持不变。';
+    $('rename-run').hidden = true;
+    return;
+  }
+  if (page === 'system') {
+    $('title').textContent = '协作设计';
+    document.title = '协作设计 · Coact';
+    $('overline').textContent = 'Coact / 本机协同';
+    $('subtitle').textContent = '发起方拆分任务并独立验收，执行者提交成果，风险操作由你授权。';
+    $('rename-run').hidden = true;
+    return;
+  }
+  const run=currentRun;const titles={storage:'存储管理',home:'协作总览',live:run?displayTitle(run):'协同现场',handoff:run?displayTitle(run):'任务详情',approvals:'等待你决定',agents:'你的 Agent 工具箱',settings:'项目设置',usage:'用量统计'};const subtitles={storage:'查看本机空间占用，回收已结束协作的临时副本。',home:'从这里查看所有协作、任务交接与交付结果。',live:'查看任务约定、不可变成果和独立验收证据。',handoff:'分派、接单、交付与 review，每次交接都有接收方与回执。',approvals:'查看待确认的操作；项目执行权限在项目设置中管理。',agents:'查看各应用的任务分派、执行和验收能力。',settings:'一个开关，选择此项目的执行权限。',usage:'按协作、项目、Agent 和模型查看已上报的 Token 消耗。'};$('title').textContent=titles[page];document.title=(run?displayTitle(run)+' · ':'')+'Coact';$('rename-run').hidden=!run||!['live','handoff'].includes(page);const task=selectedTask(run);$('run-objective').textContent=task?task.objective+'\n\n验收条件：\n'+task.criteria.join('\n'):run?.objective||'';$('subtitle').textContent=subtitles[page];$('overline').textContent=run?'本机项目 / '+run.workspace.split('/').filter(Boolean).at(-1)+' / '+(page==='handoff'?'任务详情':'协作记录'):'本机协同 / 真实数据';}
 async function renameTitle(run, task) {
   const value = prompt(task ? '子任务标题（建议：模块 + 要完成的事情）' : '协作标题（建议：项目 + 目标）', displayTitle(task || run));
   if (value === null) return;
@@ -194,7 +231,11 @@ function setFilter(next) {
   syncFilterParam(url);
   history.replaceState(null, '', url);
   $('run-filter').value = runFilter;
-  if (runListUpdatedAt) renderRunList(runListCache);
+  runListUpdatedAt = 0;runListCursor = null;runListCache = [];
+  $('run-list').replaceChildren(el('li','正在筛选全部协作…','co-run-empty'));
+  $('home-runs').replaceChildren(el('p','正在筛选全部协作…','co-empty'));
+  $('more-runs').hidden = $('home-more-runs').hidden = true;
+  loadRunList().catch(fail);
 }
 function renderRunList(runs) {
   runListCache = runs;
@@ -210,8 +251,8 @@ function renderRunList(runs) {
   $('run-list').replaceChildren();
   const visible = filterRuns(items, runFilter, now);
   renderHome(visible, now);
-  if (!items.length) $('run-list').append(el('li', '还没有协作任务', 'co-run-empty'));
-  else if (!visible.length) $('run-list').append(el('li', `“${filterLabels[runFilter]}”分类下暂无已加载的任务`, 'co-run-empty'));
+  if (!runListTotal) $('run-list').append(el('li', '还没有协作任务', 'co-run-empty'));
+  else if (!visible.length) $('run-list').append(el('li', `“${filterLabels[runFilter]}”分类下没有任务`, 'co-run-empty'));
   for (const run of visible) {
     const item = el('li');
     const link = el('a', undefined, 'co-run-item');
@@ -240,14 +281,14 @@ function renderHome(runs, now) {
     const meta=el('div',undefined,'co-home-run-meta'),time=el('time',new Date(run.created_at).toLocaleString('zh-CN',{hour12:false}));time.dateTime=run.created_at;
     meta.append(el('span','ID · '+run.id),time);card.append(meta);$('home-runs').append(card);
   }
-  if(!runs.length)$('home-runs').append(el('p',runListTotal?'当前筛选下暂无已加载的协作。':'还没有协作。在 Agent 聊天中使用 Coact 发起第一个任务。','co-empty'));
+  if(!runs.length)$('home-runs').append(el('p',runListTotal?'当前筛选下没有协作。':'还没有协作。在 Agent 聊天中使用 Coact 发起第一个任务。','co-empty'));
   $('empty').textContent=runListTotal?'请从协作总览或左侧列表选择一项协作。':'还没有协作任务。在 Agent 聊天中使用 Coact 发起第一个任务。';
 }
 const runListPages = new Map();
-async function listPage(cursor) {
-  const key = cursor ? JSON.stringify(cursor) : '';
+async function listPage(cursor, filter) {
+  const key = JSON.stringify([filter, cursor]);
   const previous = runListPages.get(key);
-  const query = cursor ? '?' + new URLSearchParams({ before: key }) : '';
+  const query = '?' + new URLSearchParams({filter, ...(cursor ? {before: JSON.stringify(cursor)} : {})});
   const response = await fetch('/api/run-list' + query, {
     headers: previous ? { 'If-None-Match': previous.etag } : {}
   });
@@ -259,12 +300,14 @@ async function listPage(cursor) {
 }
 async function loadRunList(more = false) {
   if (runListLoading || (more && !runListCursor)) return;
+  const filter = runFilter;
   runListLoading = true;$('more-runs').disabled = true;$('home-more-runs').disabled = true;
   try {
     const target = more ? 20 : Math.max(20, runListCache.length);
     const collected = [];let cursor = more ? runListCursor : null, data;
     do {
-      data = await listPage(cursor);
+      data = await listPage(cursor, filter);
+      if (filter !== runFilter) return;
       collected.push(...data.runs);cursor = data.runs_page?.next_cursor || null;
     } while (!more && collected.length < target && cursor);
     // Older busy services retain their running workers; don't present their
@@ -277,7 +320,7 @@ async function loadRunList(more = false) {
     unique.sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
     if (!runListUpdatedAt || totalChanged || unique.length !== runListCache.length || unique.some((row, i) => row !== runListCache[i])) renderRunList(unique);
     runListUpdatedAt = Date.now();$('error').hidden = true;
-  } finally { runListLoading = false;$('more-runs').disabled = false;$('home-more-runs').disabled = false; }
+  } finally { runListLoading = false;if(filter!==runFilter)loadRunList().catch(fail);$('more-runs').disabled = false;$('home-more-runs').disabled = false; }
 }
 function taskCountText(counts) {
   return [['developing','开发中'],['review','待/验收中'],['queued','待执行'],['accepted','已验收'],['attention','需处理'],['paused','暂停'],['other','其他']]
@@ -549,8 +592,20 @@ async function saveFullAccess(enabled) {
 }
 function render(run){currentRun=run;$('empty').hidden=true;$('run-content').hidden=false;heading();renderTaskPicker(run);renderAttention(run);if(runListCache.length)renderRunList(runListCache);renderMembers(run);renderVerification(run);renderPermissions(run);const pending=run.approvals.some(approvalPending);const deliveryStatus=run.summary?.delivery_note||run.summary?.phase||states[run.status];$('phase').textContent=['completed','cancelled'].includes(run.status)?'协作已结束 / '+deliveryStatus:'当前轮到：'+agent(run.summary?.responsible||run.leader)+' / '+deliveryStatus;$('status-note').textContent=run.status==='completed'?(run.result?.integrated?'成果已独立验收并集成到目标项目。':'成果已独立验收，补丁已交付；Coact 未自动合入原项目，外部手动合入状态未记录。'):pending?'有操作等待你的明确授权，未批准前不会执行。':'本机真实记录；提交、验收与集成分别留档。';const versions=run.tasks.reduce((n,t)=>n+t.artifacts.length,0);$('version').textContent=`${run.tasks.length} 项任务 · ${versions} 次交付`;$('leader').textContent='负责人 · '+agent(run.leader);$('task-summary').textContent=run.tasks.filter(t=>t.state==='accepted').length+' 项已验收 / '+run.tasks.length+' 项任务';$('status').textContent=states[runDisplayState(run)]||run.status;renderTimeline(run);renderSide(run);renderTasks(run);renderResults(run);renderApprovals(run);feedback('任务记录已保存在本机。'+run.workspace);}
 async function loadAgents(){if(!adapterData){try{adapterData=(await api('/api/capabilities')).adapters;}catch(e){fail(e);return;}}$('agents').replaceChildren();for(const a of adapterData){const card=el('article',undefined,'co-agent');card.append(el('h3',agent(a.agent),'co-agent-name'),el('span',a.automatic?'CLI 可用':a.status==='leader_only'?'Leader 接入':a.status==='not_adapted'?'待适配':'不可用','co-status '+(a.automatic?'co-active':'co-neutral')),el('p',a.version||(a.status==='leader_only'?'在 Antigravity 发起，分派给 Codex 和 Claude Code，由原聊天独立验收。':'保留扩展入口，当前不自动调度。'),'co-agent-meta'));if(a.automatic)card.append(el('p','登录和模型连接：实际调用时验证','co-agent-meta'));if(a.automatic||a.status==='leader_only')card.append(detail('接入能力',(a.capabilities||[]).join('\n')));$('agents').append(card);}}
+let cachedDetail;
+async function fetchDetail(id, force) {
+  const previous = cachedDetail?.id === id && !force ? cachedDetail : null;
+  const response = await fetch('/api/runs?events=0&run=' + encodeURIComponent(id), {
+    headers:previous?.etag ? {'If-None-Match':previous.etag} : {}
+  });
+  if (response.status === 304 && previous) return previous.data;
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || '读取协作详情失败');
+  cachedDetail = {id, data, etag:response.headers.get('etag')};
+  return data;
+}
 async function refresh(force=false) {
-  if (page === 'storage') {
+  if (isGlobal()) {
     try { if (force || Date.now() - runListUpdatedAt > 15000) await loadRunList(); } catch (e) { fail(e); }
     return;
   }
@@ -563,18 +618,26 @@ async function refresh(force=false) {
       if (force || Date.now()-runListUpdatedAt>15000) await loadRunList();
       feedback('协作记录保存在本机。选择一项查看交接与成果。');$('error').hidden=true;return;
     }
-    const data = await api('/api/runs?events=0' + (runId ? '&run=' + encodeURIComponent(runId) : ''));
-    if (page === 'storage') return;
+    if (!force && ['live','handoff'].includes(page) && ['completed','cancelled'].includes(currentRun?.status)
+        && !runUpdatePending) {
+      if (Date.now()-runListUpdatedAt>15000) await loadRunList();
+      if (!runListCache.some(r => r.id === runId && r.revision > currentRun.revision)) return;
+    }
+    const requested = runId;
+    const data = await fetchDetail(requested, force);
+    if (requested !== runId) return;
+    if (isGlobal()) return;
     csrf = data.csrf;
     const run = data.runs.find(r => r.id === runId) || data.runs[0];
     if (run) {
       if (scope !== handoffTaskId + ':' + showAllRecords) return;
       if (handoffTaskId && !selectedTask(run)) { handoffTaskId = '';eventCache = [];eventCursor = 0;const url=new URL(location.href);syncTaskParam(url);history.replaceState(null,'',url);refreshQueued = true;return; }
       const historyPage = await readHistoryPage(run, scope);
+      if (isGlobal()) return;
       if (scope !== handoffTaskId + ':' + showAllRecords) return;
       const known = new Set(eventCache.map(e => e.seq));
       eventCache.push(...historyPage.events.filter(e => !known.has(e.seq)));eventCursor = historyPage.next_cursor;
-      const next = scope + ':' + run.revision + ':' + run.permissions?.revision + ':' + run.status + ':' + (eventCache.at(-1)?.seq || 0) + ':' + run.approvals.map(a => a.id + a.status + a.used + approvalCurrent(a)).join();
+      const next = scope + ':' + cachedDetail?.etag + ':' + run.revision + ':' + run.permissions?.revision + ':' + run.status + ':' + (eventCache.at(-1)?.seq || 0) + ':' + run.approvals.map(a => a.id + a.status + a.used + approvalCurrent(a)).join();
       if (force || next !== signature) {
         if (!force && readingDetails()) runUpdatePending = true;
         else {
@@ -596,7 +659,7 @@ async function refresh(force=false) {
   } catch (e) { fail(e); }
   finally { loading = false;if (refreshQueued) { refreshQueued = false;refresh(true); } }
 }
-document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>showPage(b.dataset.page));$('show-raw').onclick=()=>{showAllRecords=!showAllRecords;eventCache=[];eventCursor=0;signature='';refresh(true);};$('handoff-task').onchange=()=>selectHandoffTask($('handoff-task').value);$('more-runs').onclick=$('home-more-runs').onclick=()=>loadRunList(true).catch(fail);$('refresh').onclick=()=>{runListUpdatedAt=0;refresh(true);};$('more-events').onclick=()=>refresh(true);$('apply-reading-update').onclick=()=>refresh(true);
+document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>showPage(b.dataset.page));$('show-raw').onclick=()=>{showAllRecords=!showAllRecords;eventCache=[];eventCursor=0;signature='';refresh(true);};$('handoff-task').onchange=()=>selectHandoffTask($('handoff-task').value);$('more-runs').onclick=$('home-more-runs').onclick=()=>loadRunList(true).catch(fail);$('refresh').onclick=()=>{if(page==='system')loadDesign();runListUpdatedAt=0;refresh(true);};$('more-events').onclick=()=>refresh(true);$('apply-reading-update').onclick=()=>refresh(true);
 
 let usageScope = 'run', usageData, usageSignature = '';
 function drawUsage() {
@@ -637,6 +700,9 @@ function renderAttention(run) {
     if (action === 'reviews') actions.append(button('查看验收与成果', () => {showPage('live');$('results').scrollIntoView({behavior:'smooth',block:'start'});}));
     if (action === 'approvals') actions.append(button('查看授权请求', () => showPage('approvals'), true));
     if (action === 'resume') actions.append(button('恢复暂停', () => send('/api/control', {run_id:run.id, action:'resume'}), true));
+    if (action === 'retry_freeze') actions.append(button('重新冻结整体成果',async () => {
+      await send('/api/control',{run_id:run.id,action:'retry_freeze'});
+    }));
     if (action === 'retry') actions.append(button('重新分派任务 ' + guide.task_id, async () => {
       if (!confirm('确认阻塞已解决并重新分派此任务？这会启动一次新的 Agent 调用，可能产生用量。')) return;
       await send('/api/control', {run_id:run.id,task_id:guide.task_id,action:'retry'});

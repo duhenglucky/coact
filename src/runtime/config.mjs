@@ -5,9 +5,39 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, realpathSync, exist
 import { randomBytes, createHash } from 'node:crypto';
 
 export const APP_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-export const BUILD = (() => { try { return JSON.parse(readFileSync(join(APP_ROOT, 'build.json'), 'utf8')); } catch { return { built_at: 0, version: '0.2.0' }; } })();
-export const DATA_ROOT = resolve(process.env.COACT_DATA_DIR || (platform() === 'darwin'
+const buildPath = join(APP_ROOT,'build.json');
+const packagePath = join(APP_ROOT,'package.json');
+export const BUILD = existsSync(buildPath) ? JSON.parse(readFileSync(buildPath,'utf8')) : {
+  built_at: 0,
+  // A legacy database-only checkout may contain no package metadata.
+  version: existsSync(packagePath) ? JSON.parse(readFileSync(packagePath,'utf8')).version : 'dev'
+};
+export const VERSION = BUILD.version;
+export const STANDARD_DATA_ROOT = resolve((platform() === 'darwin'
   ? join(homedir(), 'Library', 'Application Support', 'Coact') : join(homedir(), '.local', 'share', 'coact')));
+export const DATA_ROOT = resolve(process.env.COACT_DATA_DIR || STANDARD_DATA_ROOT);
+export const SCHEDULE_DEFAULTS = Object.freeze({ max_tasks: 0, max_parallel: 2 });
+export function defaultConfigDirectory(root = DATA_ROOT) {
+  // Explicit, isolated data roots (including tests) never inherit user preferences.
+  return resolve(root) === STANDARD_DATA_ROOT ? join(homedir(), '.coact') : resolve(root);
+}
+export function configDirectory(root = DATA_ROOT) {
+  try {
+    const location = JSON.parse(readFileSync(join(root, 'config-location.json'), 'utf8'));
+    if (typeof location.directory !== 'string' || !location.directory.startsWith('/')) throw Error('Invalid config directory');
+    return location.directory;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return defaultConfigDirectory(root);
+  }
+}
+export function configFile(root = DATA_ROOT) {
+  const file = join(configDirectory(root), 'config.json');
+  // Upgrades keep reading the old file until the migration finishes.
+  const legacy = join(root, 'config.json');
+  if (file !== legacy && !existsSync(file) && !existsSync(join(root,'config-location.json')) && existsSync(legacy)) return legacy;
+  return file;
+}
 export const hash = value => createHash('sha256').update(value).digest('hex');
 export const secret = () => randomBytes(32).toString('hex');
 export function schedulingLimit(value, name) {
@@ -44,19 +74,19 @@ export function snapshotLimits(config, overrides = {}) {
 }
 export function configSnapshotLimits(root = DATA_ROOT, overrides) {
   let config;
-  try { config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8')); }
+  try { config = JSON.parse(readFileSync(configFile(root), 'utf8')); }
   catch (error) {
     if (error.code === 'ENOENT') return snapshotLimits({}, overrides);
-    throw new Error(`Cannot read the trusted Coact config.json at ${join(root, 'config.json')}: ${error.message}`);
+    throw new Error(`Cannot read the trusted Coact config.json at ${configFile(root)}: ${error.message}`);
   }
   return snapshotLimits(config, overrides);
 }
 export function schedulingDefaults(root = DATA_ROOT) {
   let config;
-  try { config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8')); }
-  catch (error) { if (error.code === 'ENOENT') return { max_tasks: 0, max_parallel: 2 }; throw new Error(`Cannot read Coact config.json: ${error.message}`); }
+  try { config = JSON.parse(readFileSync(configFile(root), 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return { ...SCHEDULE_DEFAULTS }; throw new Error(`Cannot read Coact config.json: ${error.message}`); }
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Coact config.json must be an object');
-  return Object.fromEntries(Object.entries({ max_tasks: 0, max_parallel: 2 }).map(([key, fallback]) =>
+  return Object.fromEntries(Object.entries(SCHEDULE_DEFAULTS).map(([key, fallback]) =>
     [key, schedulingLimit(config[key] === undefined ? fallback : config[key], key)]));
 }
 export function prepareData(root = DATA_ROOT) {
@@ -120,7 +150,7 @@ export function setProjectPermissions(project, { full_access, expected_revision 
 // normalized developmentSettings remains the trusted boundary.
 export function rawDevelopmentEntry(project, root = DATA_ROOT) {
   let config;
-  try { config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8')); }
+  try { config = JSON.parse(readFileSync(configFile(root), 'utf8')); }
   catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   const canonical = realpathSync(project);
   const entry = Object.entries(config.development_environments || {}).find(([path]) =>

@@ -87,6 +87,10 @@ npm run web
 
 以后在自己的项目里新建聊天，将示例换成实际需求即可。[使用与维护](docs/usage.md) · [返回 README](README.md)
 
+## 可选设置
+
+在网页左侧打开 **全局设置**，修改 **最大并发**，点击 **保存设置**。新协作默认并发 2，子任务总数不限。配置文件默认保存在 `~/.coact/config.json`。可在同一页更换配置目录，已有任务和授权不迁移。[查看各项含义与建议](docs/configuration.md)
+
 ## 更新与重启
 
 **先看协作总览。** 如果有开发、验收、集成或清理正在执行，保留原聊天，等它们结束再重启。遇到 `update is waiting for active work to finish` 时，等空闲后重新运行 `npm run web`，无需取消或重派任务。

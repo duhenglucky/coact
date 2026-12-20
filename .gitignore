@@ -15,3 +15,6 @@ host.key
 *.sqlite-wal
 worker.mcp.json
 codex-global-state.before.json
+
+# Generated from .agents/skills/coact/SKILL.md on installation
+/plugins/coact/skills/coact/SKILL.md

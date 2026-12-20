@@ -16,6 +16,9 @@ export function attentionGuide(run, now = Date.now()) {
     title = '原生执行等待项目授权'; owner = 'user'; actions = [];
     reason = '此任务由 Agent 使用自己的开发工具执行，首版需要本项目已有的完全访问授权。Coact 不会替你开启。';
     steps = ['在本页项目权限区查看“完全访问”的实际范围。', '同意时由你开启；不希望授予时请 Leader 改用兼容的受控执行模式。已有会话不会自动切换模式。'];
+  } else if (run.freeze_blocked) {
+    title = '整体成果冻结受阻';reason = error;actions = ['copy','retry_freeze'];
+    steps = ['请负责人核对合并候选的文件范围并排除错误。','确认后仅重新冻结整体成果，保留子任务验收记录。'];
   } else if (pending) {
     title = '等待你决定是否授权'; reason = '有尚未决定且未过期的操作请求，批准前不会执行。'; owner = 'user'; actions = ['approvals'];
     steps = ['打开授权请求，查看具体命令、工作目录和影响。', '选择允许本次或拒绝；拒绝后由 Leader 调整方案，不需要反复点击继续。'];

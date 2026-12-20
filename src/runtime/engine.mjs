@@ -1,3 +1,4 @@
+import { advanceRun } from './scheduler.mjs';
 import { cleanTitle, displayTitle } from '../../web/titles.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync, existsSync, mkdirSync, writeFileSync,
@@ -6,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { join, isAbsolute, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Ledger } from './ledger.mjs';
-import { APP_ROOT, DATA_ROOT, now, requireText, hash, schedulingDefaults, schedulingLimit, projectPermissions, rawDevelopmentEntry } from './config.mjs';
+import { APP_ROOT, DATA_ROOT, configDirectory, now, requireText, hash, schedulingDefaults, schedulingLimit, projectPermissions, rawDevelopmentEntry } from './config.mjs';
 import { relativePath, scoped, manifest, manifestHash, copySnapshot, writeWorkspace, editWorkspace, deleteWorkspace,
   safePath, freezeArtifact, readArtifact, applyArtifact, changes, writablePaths, scopeRoot, OUTSIDE_WRITABLE_PATHS } from './files.mjs';
 import { validateCommand, signalGroup, sandboxAvailable } from './commands.mjs';
@@ -286,6 +287,11 @@ export class Engine {
     const workspace = realpathSync(input.workspace);
     if (workspace === '/' || workspace === realpathSync(this.root) || workspace.startsWith(realpathSync(this.root) + '/'))
       throw new Error('The filesystem root and Coact control data cannot be task workspaces');
+    const directory = configDirectory(this.root);
+    const trusted = existsSync(directory) ? realpathSync(directory) : directory;
+    if (workspace === trusted || workspace.startsWith(trusted + '/') ||
+        (trusted !== realpathSync(this.root) && trusted.startsWith(workspace + '/')))
+      throw Error('A project workspace cannot overlap the Coact configuration directory');
     const objective = requireText(input.objective, 'objective');
     const title = input.title === undefined ? displayTitle({ objective }) : cleanTitle(input.title);
     // The default collaboration direction is registry policy: a codex leader
@@ -358,7 +364,7 @@ export class Engine {
     if (input.effort) { if (!['low', 'medium', 'high'].includes(input.effort)) throw new Error('Invalid effort'); run.effort = input.effort; }
     this.ledger.transaction(() => { this.ledger.create(run, idem); this.ledger.event(id, who.agent, null, 'run.created', { objective, workspace, leader_session: who.session });
       for (const task of tasks) this.ledger.event(id, who.agent, task.executor, 'task.assigned', { task_id: task.id, objective: task.objective, criteria: task.criteria }); });
-    queueMicrotask(() => this.tick()); return this.ledger.read(id);
+    this.schedule(); return this.ledger.read(id);
   }
   observe(input, who) {
     if (who.role !== 'leader') throw new Error('Host identity required');
@@ -422,7 +428,9 @@ export class Engine {
       const lastTask = this.ledger.progress(run.id, task.id);
       const at = lastTask?.at || run.created_at;
       return { task_id: task.id, state: task.state, source: lastTask?.type || 'run.created', at,
-        age_ms: Math.max(0, Date.now() - Date.parse(at)) };
+        age_ms: Math.max(0, Date.now() - Date.parse(at)),
+        needs_check: Date.now() - Date.parse(at) >= policy.progress_stale_ms &&
+          publicRun.processes.some(p => p.task_id === task.id && p.state === 'alive') };
     });
     publicRun.monitoring = { execution_time_limit: null, poll_after_ms: policy.host_reconcile_ms, last_progress_at: last?.at || run.created_at,
       needs_check: stale, tasks: taskMonitoring,
@@ -644,7 +652,7 @@ export class Engine {
         this.ledger.event(run.id, cap.agent, run.leader, 'artifact.submitted', { task_id: task.id, artifact_hash: artifact.digest, version: task.artifacts.length });
         this.ledger.event(run.id, cap.agent, run.leader, 'review.requested', { task_id: task.id, request_id: request, artifact_hash: artifact.digest, summary, delivery: 'queued' });
       });
-      queueMicrotask(() => this.tick()); return { request_id: request, artifact_hash: artifact.digest, status: 'review_requested' };
+      this.schedule(); return { request_id: request, artifact_hash: artifact.digest, status: 'review_requested' };
   }
   async execute(runId, taskId, input, who, integration = false, gate = null, cwdOverride = null) {
     this.assertNotCleaning(runId, taskId === '$run' ? null : taskId || null);
@@ -1494,7 +1502,7 @@ export class Engine {
       if (role === 'reviewer' && task.state === 'reviewing') { task.state = 'review_requested'; run.last_error = 'Managed reviewer exited without a decision; waiting for leader'; run.background_review = false; }
     }
     this.ledger.save(run); this.ledger.event(runId, 'coact', run.leader, 'session.exited', { task_id: taskId, role, ...result });
-    queueMicrotask(() => this.tick());
+    this.schedule();
   }
   // Native self-tests stay claims. Configured V1 gates are separately executed
   // at handoff by the existing evidence runner, with the real executor identity.
@@ -1545,10 +1553,10 @@ export class Engine {
       }
       if (changed) { this.ledger.save(run); anyChanged = true; }
     }
-    if (anyChanged) queueMicrotask(() => this.tick());
+    if (anyChanged) this.schedule();
   }
   recover() {
-    for (const run of this.ledger.list(null, 10000)) {
+    for (const run of this.ledger.active()) {
       if (TERMINAL.has(run.status)) continue;
       let changed = false;
       // Historical limits are retired; recovery must never restore a kill deadline.
@@ -1730,6 +1738,12 @@ export class Engine {
     }
     return null;
   }
+  schedule() {
+    queueMicrotask(async () => {
+      try { await this.tick(); }
+      catch (error) { console.error('Coact scheduler:', error.message); }
+    });
+  }
   async tick() {
     if (this.ticking || !this.adapters) return;
     this.ticking = true;
@@ -1775,111 +1789,26 @@ export class Engine {
           const [run, task, role] = key.split('/'); this.exited(run, task, role, key, handle.exit_result || { code: null, reason: 'reconciled exited process after restart' });
         }
       }
-      for (let run of this.ledger.active()) {
-        if (this.cleanups.has(run.id)) continue;
-        // Old services stored transient monitoring errors as a workflow blocker.
-        // Clear only that exact marker once each native attempt is observable or
-        // has a confirmed handoff, leaving other workflow blockers alone.
-        if (run.status === 'attention' && run.last_error === NATIVE_OBSERVATION_ERROR && !run.pending_pause && !run.integration && !run.request_id
-            && !run.tasks.some(t => t.execution_blocker || ['failed', 'attention', 'waiting_user', 'paused'].includes(t.state))) {
-          const native = run.tasks.filter(t => executionMode(t) === NATIVE_EXECUTION && t.state !== 'queued');
-          if (native.length && native.every(t => t.worker ? observedNativeRoots.has(run.id + '/' + t.id + '/executor')
-            : (t.native_submission?.exited && t.native_submission.attempt === t.attempt)
-              || (['review_requested', 'reviewing', 'accepted'].includes(t.state) && t.request_id && t.artifacts.length))) {
-            run.status = 'active'; delete run.last_error; this.ledger.save(run);
-            this.ledger.event(run.id, 'coact', run.leader, 'session.observed', { task_ids: native.map(t => t.id), native_observation: 'restored' });
-          }
-        }
-        if (run.status === 'integrating' && run.integration) { await this.advanceIntegration(run.id); continue; }
-        if (run.status === 'active' || run.status === 'attention') { await this.ensureBaseline(run); run = this.ledger.read(run.id); }
-        if ([...this.children.keys(), ...this.commands.keys()].some(key => key.startsWith(run.id + '/')) &&
-            Date.now() - Date.parse(this.ledger.lastObservation(run.id) || 0) >= policy.progress_observation_ms) {
-          const snapshot = this.publicRun(run);
-          // The to-check identity travels with the observation: WHICH live
-          // tasks are stale, each as of its own last substantive progress
-          // marker. The original-chat wait dedups reminders by this condition
-          // instead of every new observation seq, while real progress (a moved
-          // marker) makes a task that resumed and went stale again promptable.
-          const stale = snapshot.processes.filter(p => p.state === 'alive' && this.staleSince(run, p.task_id) >= policy.progress_stale_ms);
-          const taskIds = [...new Set(stale.map(p => p.task_id))];
-          const progressMarkers = [...new Set(stale.map(p =>
-            p.task_id + '@' + (this.ledger.progress(run.id, p.task_id === '$run' ? null : p.task_id)?.at || run.created_at)))];
-          this.ledger.event(run.id, 'coact', run.leader, 'session.observed', {
-            processes: snapshot.processes, last_progress_at: snapshot.monitoring.last_progress_at,
-            needs_check: snapshot.monitoring.needs_check,
-            ...(taskIds.length ? { task_ids: taskIds, progress_markers: progressMarkers } : {}),
-            note: snapshot.monitoring.note,
-            meaning: '仅核实进程状态，不代表有新成果；不设置执行期限或自动终止。' });
-        }
-        if (run.status === 'attention' && run.tasks.some(task => task.state === 'queued' && task.dependencies.every(id => this.task(run, id).state === 'accepted'))) {
-          run.status = 'active'; this.ledger.save(run);
-        }
-        if (run.status === 'active') for (const task of run.tasks) if (task.state === 'accepted' && task.staging_applied === false) {
-          try { applyArtifact(task.artifacts.at(-1), run.staging, { resume: true }); task.staging_applied = true; this.ledger.save(run); }
-          catch (error) { run.status = 'attention'; run.last_error = error.message; this.ledger.save(run); }
-        }
-        if (run.status === 'review_requested' && run.background_review && !run.review_worker &&
-            (run.max_parallel === 0 || [...this.children.keys()].filter(key => key.startsWith(run.id + '/')).length < run.max_parallel)) {
-          const key = run.id + '/$run/reviewer', token = this.ledger.issue(run.id, '$run', run.request_id, 'reviewer', run.leader);
-          this.saveUsage(run.id, { task_id: '$run', role: 'reviewer', attempt_id: run.request_id, agent: run.leader });
+      for (const run of this.ledger.active()) {
+        try {
+          await advanceRun(this, run, policy, observedNativeRoots);
+        } catch (error) {
           try {
-            const handle = this.adapters.launch({ agent: run.leader, workspace: run.staging, effort: run.effort,
-              directory: join(run.directory, 'sessions', 'overall', run.request_id), token, dataRoot: this.root, role: 'reviewer',
-              onEvent: data => {
-                if (data.type === 'adapter.usage') {
-                  this.saveUsage(run.id, { task_id: '$run', role: 'reviewer', attempt_id: run.request_id, agent: run.leader }, data.usage);
-                }
-                if (data.session_id) { const latest = this.ledger.read(run.id); if (latest.review_worker) { latest.review_worker.native_session = data.session_id; this.ledger.save(latest); } }
-                this.ledger.event(run.id, run.leader, null, data.type, { task_id: '$run', role: 'reviewer', ...data });
-              },
-              onExit: result => this.exited(run.id, '$run', 'reviewer', key, result) });
-            this.children.set(key, handle); run = this.ledger.read(run.id); run.review_worker = { pid: handle.pid, stamp: handle.stamp, agent: run.leader, role: 'reviewer', started_at: now() }; this.ledger.save(run);
-          } catch (error) { run.background_review = false; run.last_error = error.message; this.ledger.save(run); }
-        }
-        // Drain confirmed native exits independently of sibling failures.
-        // Attention still prevents new launches and overall delivery, while
-        // each pending handoff retains its own source/attempt/gate checks.
-        if (['active', 'attention'].includes(run.status)) for (const candidate of run.tasks) {
-          run = this.ledger.read(run.id);
-          if (!['active', 'attention'].includes(run.status)) break;
-          const task = this.task(run, candidate.id);
-          if (task.state === 'running' && executionMode(task) === NATIVE_EXECUTION && task.native_submission?.exited)
-            await this.advanceNativeSubmission(run, task);
-        }
-        run = this.ledger.read(run.id);
-        if (run.status !== 'active') continue;
-        // A grant can be re-enabled after the previous CLI finished stopping.
-        if (run.tasks.some(t => t.execution_blocker) && projectPermissions(run.workspace, this.root).full_access) {
-          this.nativePermissionsChanged(run.workspace); run = this.ledger.read(run.id);
-        }
-        // Run-level V0 baseline preflight: every configured baseline gate must
-        // be recorded BEFORE the first executor of this run starts. One
-        // launch/collection step per tick — other tasks and other runs are
-        // never blocked by a slow baseline.
-        if (this.ensureRunPreflight(run)) { run = await this.advanceRunPreflight(run) || run; continue; }
-        for (const candidate of run.tasks) {
-          run = this.ledger.read(run.id); const task = this.task(run, candidate.id);
-          const active = [...this.children.keys()].filter(key => key.startsWith(run.id + '/')).length;
-          if (run.max_parallel > 0 && active >= run.max_parallel) continue;
-          if (task.state === 'launching' && task.preflight?.some(g => g.state !== 'done')) {
-            // Advance the task's V0 preflight one step; launches yield the
-            // scheduler immediately, so other tasks keep moving this tick.
-            run = await this.advanceTaskPreflight(run, task) || run; continue;
-          }
-          if (task.state === 'launching' && task.preflight?.every(g => g.state === 'done') && !task.worker) {
-            run = await this.advanceTaskPreflight(run, task) || run; continue;
-          }
-          if (task.state === 'queued' && task.dependencies.every(id => this.task(run, id).state === 'accepted')) await this.launch(run, task);
-          else if (run.background_review && task.state === 'review_requested' && !this.children.has(run.id + '/' + task.id + '/executor')) await this.launch(run, task, 'reviewer');
-        }
-        run = this.ledger.read(run.id);
-        if (run.tasks.every(t => t.state === 'accepted') && !run.artifact) {
-          run.artifact = freezeArtifact(run.staging, run.base, join(run.directory, 'artifacts', 'overall', randomUUID()), [...run.tasks.flatMap(t => t.writable_paths), ...(run.final_writable_paths || [])]);
-          run.submitted_snapshot = manifestHash(manifest(run.staging));
-          run.request_id = randomUUID(); run.status = 'review_requested'; this.ledger.save(run);
-          run.artifact.request_id = run.request_id; run.artifact.criteria = [...run.final_criteria];
-          run.artifact.version = (run.artifacts_history?.length || 0) + 1; (run.artifacts_history ||= []).push(run.artifact); this.ledger.save(run);
-          this.ledger.event(run.id, 'coact', run.leader, 'review.requested', { task_id: '$run', request_id: run.request_id, artifact_hash: run.artifact.digest, delivery: 'queued' });
+            const current = this.ledger.read(run.id);
+            if (TERMINAL.has(current.status) || current.status === 'paused') continue;
+            const message = String(error.message || error);
+            if (current.last_error === message && current.status !== 'active') continue;
+            // Preserve recoverable integration and review state machines.
+            if (current.status === 'active') current.status = 'attention';
+            current.last_error = message;
+            if (current.status === 'attention' && !current.artifact && !current.integration &&
+                current.tasks.every(t => t.state === 'accepted' && t.staging_applied !== false))
+              current.freeze_blocked = true;
+            this.ledger.transaction(() => {
+              this.ledger.save(current);
+              this.ledger.event(run.id, 'coact', current.leader, 'scheduler.blocked', { reason: message });
+            });
+          } catch (recordError) { console.error('Cannot record scheduling failure', run.id, recordError.message); }
         }
       }
     } finally { this.ticking = false; }
@@ -1992,7 +1921,21 @@ export class Engine {
       }
       for (const [key, command] of this.commands) if (key.startsWith(run.id + '/') && command.pid) signalGroup(command.pid, 'SIGCONT');
       if (run.status === 'paused') run.status = run.previous_status || 'active';
-      this.ledger.save(run); queueMicrotask(() => this.tick()); return this.publicRun(run);
+      this.ledger.save(run); this.schedule(); return this.publicRun(run);
+    }
+    if (input.action === 'retry_freeze') {
+      if (input.task_id || run.status !== 'attention' || !run.freeze_blocked || run.artifact || run.integration ||
+          run.tasks.some(t => t.state !== 'accepted' || t.staging_applied === false))
+        throw Error('Only a blocked overall freeze may be retried');
+      delete run.freeze_blocked;
+      delete run.last_error;
+      run.status = 'active';
+      this.ledger.transaction(() => {
+        this.ledger.save(run);
+        this.ledger.event(run.id, who.agent, null, 'freeze.retry_requested');
+      });
+      this.schedule();
+      return this.publicRun(run);
     }
     if (input.action === 'retry') {
       this.leader(run, who);
@@ -2002,7 +1945,7 @@ export class Engine {
       if ([...this.children.keys()].some(k => k.startsWith(run.id + '/' + task.id + '/'))) throw new Error('Previous session is still live; cancel it before retrying');
       this.ledger.revoke(run.id, task.id); task.state = 'queued'; run.status = 'active'; delete task.worker; delete task.native_submission; delete task.execution_blocker; delete run.last_error;
       this.ledger.save(run); this.ledger.event(run.id, who.agent, task.executor, 'task.retry_requested', { task_id: task.id });
-      queueMicrotask(() => this.tick()); return this.publicRun(run);
+      this.schedule(); return this.publicRun(run);
     }
     if (input.action === 'background') {
       if (typeof input.background_review !== 'boolean') throw new Error('background_review must be a boolean');
@@ -2014,7 +1957,7 @@ export class Engine {
         for (const [key, handle] of this.children) if (key.startsWith(run.id + '/') && key.endsWith('/reviewer') && processAlive(handle)) signalWorker(handle, 'SIGTERM');
       }
       this.ledger.event(run.id, who.agent, null, 'policy.background_review', { enabled: run.background_review });
-      queueMicrotask(() => this.tick()); return this.publicRun(run);
+      this.schedule(); return this.publicRun(run);
     }
     if (input.action === 'limits') {
       const updates = {};
@@ -2027,7 +1970,7 @@ export class Engine {
       }
       Object.assign(run, updates);
       this.ledger.save(run); this.ledger.event(run.id, who.agent, null, 'policy.limits', { max_tasks: run.max_tasks ?? 0, max_parallel: run.max_parallel, max_reworks: run.max_reworks, requested_effort: run.effort || 'inherit_native' });
-      queueMicrotask(() => this.tick());
+      this.schedule();
       return this.publicRun(run);
     }
     if (input.action === 'retry_integration') {
@@ -2058,7 +2001,7 @@ export class Engine {
       this.ledger.revoke(run.id, '$run'); this.ledger.cancelApprovals(run.id, '$run');
       this.ledger.save(run); this.ledger.event(run.id, who.agent, null, 'verification.plan_changed',
         { task_id: '$run', verification_commands: commands, ...(integrationPaths ? { writable_paths: run.final_writable_paths } : {}), contract_revision: run.contract_revision, reason: input.reason });
-      queueMicrotask(() => this.tick()); return this.publicRun(run);
+      this.schedule(); return this.publicRun(run);
     }
     if (['revise', 'reassign'].includes(input.action)) {
       if (TERMINAL.has(run.status)) throw new Error('Start a follow-up run for changes to a finished task');
@@ -2107,7 +2050,7 @@ export class Engine {
       run.staging = staging; this.ledger.save(run);
       this.ledger.event(run.id, who.agent, task.executor, 'task.contract_changed', { task_id: task.id, previous, execution_mode: revisedMode,
         ...(revisedPaths ? { writable_paths: revisedPaths } : {}), contract_revision: task.contract_revision, reason: input.reason });
-      queueMicrotask(() => this.tick()); return this.publicRun(run);
+      this.schedule(); return this.publicRun(run);
     }
     throw new Error('Unknown control action');
   }
@@ -2130,7 +2073,7 @@ export class Engine {
     } else { task.network_denied = true; this.ledger.save(run); }
     if (waiting) {
       const latest = this.ledger.read(run.id), current = this.task(latest, task.id);
-      current.state = 'queued'; latest.status = 'active'; this.ledger.revoke(run.id, task.id); this.ledger.save(latest); queueMicrotask(() => this.tick());
+      current.state = 'queued'; latest.status = 'active'; this.ledger.revoke(run.id, task.id); this.ledger.save(latest); this.schedule();
     }
   }
 }

@@ -42,7 +42,7 @@ If native Coact tools are missing, say which integration layer is unavailable an
 
 ## Legacy fixed sample (only when explicitly requested)
 
-The Codex installation also exposes `coact_legacy` tools for the original bounded one-module example. It remains separate from real-project runs.
+Only a Codex installation explicitly installed with --legacy exposes `coact_legacy` tools for the original bounded one-module example. It remains separate from real-project runs.
 
 1. Call its actual `health_check` and retain `project_directory`, `node_executable`, `claude_executable`, `database` and `data_directory`. If its tools are unavailable, report that; do not pretend integration succeeded.
 2. Invoke the returned Node executable with `<project_directory>/src/cli.mjs demo`. For this process set `COACT_CLAUDE_PATH`, `COACT_DB` and, when supplied, `COACT_DATA_DIR` from that result. Follow the returned process session; another demo starts another task.

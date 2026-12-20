@@ -43,10 +43,13 @@ if (location.protocol === 'file:') {
 <button class="co-nav" data-page="usage" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 20V10m8 10V4m8 16v-7M2 22h20"/></svg>用量统计</button>
 <button class="co-nav" data-page="storage" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v7c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12v7c0 1.7 3.6 3 8 3s8-1.3 8-3v-7"/></svg>存储管理</button>
 <button class="co-nav" data-page="settings" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>项目设置</button>
+<button class="co-nav" data-page="preferences" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM9 4v16M13 9h4M13 15h4"/></svg>全局设置</button>
 </nav><section class="co-run-section" aria-labelledby="run-list-title"><h2 id="run-list-title">当前协作</h2><div id="run-filters" class="co-run-filters" role="group" aria-label="筛选当前协作列表"></div><p id="run-filter-scope" class="co-run-scope" aria-live="polite">正在读取协作总量…</p><ul id="run-list" class="co-run-list" aria-label="协作任务列表"></ul><button id="more-runs" class="co-button co-more-runs" type="button" hidden>加载更多</button></section></div><div class="co-sidebar-note"><span class="co-dot"></span>任务留在本机<br><span>模型服务由原应用提供</span></div></aside>
 <main class="co-main"><p id="error" class="co-error-bar" role="alert" hidden></p>
 <div id="reading-update" class="co-reading-update" role="status" hidden><span>有新进展 · 阅读中的内容暂不更新</span><button id="apply-reading-update" class="co-button" type="button">查看更新</button></div>
 <div class="co-project-head"><div><div id="overline" class="co-overline">本机任务 / 任务详情</div><div class="co-title-row"><h1 id="title">任务详情</h1><button id="rename-run" class="co-button" type="button" hidden>修改标题</button></div><p id="subtitle" class="co-sub">分派、接单、交付与 review，每次交接都有接收方与回执。</p></div></div>
+<section id="preferences" data-panel="preferences" hidden aria-label="全局设置"></section>
+<section id="design-guide" data-panel="system" aria-label="协作设计" hidden>正在读取协作设计…</section>
 <section id="storage-content" data-panel="storage" hidden><div id="storage-manager"></div></section>
 <section id="home-content" hidden><div class="co-home-heading"><strong id="home-total">正在读取协作总量…</strong><span class="co-quiet">按创建时间从新到旧</span></div><div id="home-runs" class="co-home-runs"></div><button id="home-more-runs" class="co-button" type="button" hidden>加载更多</button></section>
 <div id="empty" class="co-empty" hidden>还没有协作任务。在 Agent 聊天中选择 Coact，发送第一个需求，过程与结果会保存在这里。</div>
@@ -78,7 +81,6 @@ if (location.protocol === 'file:') {
 </section>
 </section>
 <section data-panel="agents" hidden><div id="agents" class="co-agent-grid"></div><div class="co-connection"><h3>从原有应用接入</h3><p>发起方使用公开插件／MCP；被调用方使用公开 CLI。执行者无需另装宿主插件。CLI 可用不代表账号和模型请求已经验证。</p><p>预留接入的应用会标注适配状态，暂时无法接单。</p></div></section>
-<section data-panel="system" hidden><div class="co-system-grid"><section class="co-system-block"><h3>一个任务的完整路径</h3><ol class="co-steps"><li><strong>明确约定</strong><span>目标、范围、依赖、验收标准</span></li><li><strong>独立执行</strong><span>独立工作副本，按约定分工</span></li><li><strong>提交成果</strong><span>冻结版本，向负责人请求 review</span></li><li><strong>独立验收</strong><span>检查实际源码，保存验证证据，通过或返工</span></li><li><strong>集成验证</strong><span>保留用户并发改动，核对最终交付</span></li></ol></section><section class="co-system-block"><h3>非侵入式的本机协作</h3><div class="co-layer">原有 Agent 应用<span>插件 · Skill · MCP / CLI</span></div><div class="co-connector">↓</div><div class="co-layer co-layer-accent">Coact 本机服务<span>任务 · 交接 · 调度 · 授权 · 验收证据</span></div><div class="co-connector">↓</div><div class="co-layer">独立工作区与本机记录<span>代码及文件 · 不可变成果 · SQLite</span></div></section></div><div class="co-principles"><div><strong>从哪里发起，谁负责验收</strong><p>查询不会自动转移负责人，执行者不能自验收。</p></div><div><strong>长任务不设执行时限</strong><p>事件通知与定期查询跟进。无新进度只提示核查，不自动终止。</p></div><div><strong>项目权限由你选择</strong><p>可信项目可开启完全访问；受控模式保留必要的操作授权。</p></div></div></section>
 </div>
 <div id="feedback" class="co-feedback" role="status">正在读取本机真实记录…</div>
 </main></div></div></body></html>

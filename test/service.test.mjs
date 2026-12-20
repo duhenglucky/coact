@@ -7,6 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { APP_ROOT } from '../src/runtime/config.mjs';
+import { designSections } from '../web/design.js';
 import { createInterface } from 'node:readline';
 import { Engine } from '../src/runtime/engine.mjs';
 import { processAlive } from '../src/runtime/adapters.mjs';
@@ -65,6 +66,28 @@ test('real service + host stdio: discovery, private data, CSRF rejection and no 
   const list = await fetch(base + '/api/runs', { headers: { cookie } }); assert.equal(list.status, 200);
   const body = await list.json(); assert.equal(body.runs.length, 0); assert.ok(body.csrf);
   assert.deepEqual(body.runs_page, {total:0,next_cursor:null});
+  assert.equal((await fetch(base + '/design.js')).status, 200);
+  assert.equal((await fetch(base + '/api/design')).status, 401);
+  const design = async id => (await fetch(base + '/api/design?run=' + id, { headers: { cookie } })).json();
+  const guide = readFileSync(join(APP_ROOT, 'design', 'README.md'), 'utf8');
+  const chapters = designSections(guide);
+  assert.equal(chapters[0].title, '并行调度');
+  assert.ok(chapters.some(c => c.title === '五层验证' && c.blocks.some(b => b.includes('V4'))));
+  assert.doesNotMatch(JSON.stringify(chapters), /mermaid|源码导航|sequenceDiagram/);
+  assert.deepEqual(await design('missing'), { guide, defaults: {max_tasks:0, max_parallel:2}, current:null });
+  const settingsURL = base + '/api/preferences';
+  assert.equal((await fetch(settingsURL)).status,401);
+  const settings = await (await fetch(settingsURL,{headers:{cookie}})).json();
+  assert.equal(settings.values.max_parallel,2);
+  const headers = {cookie, origin:base, 'content-type':'application/json'};
+  const update = () => fetch(settingsURL,{method:'POST',headers,body:JSON.stringify(settings)});
+  assert.equal((await update()).status,403);
+  headers['x-coact-csrf'] = settings.csrf;
+  settings.values.max_parallel=7;
+  assert.equal((await update()).status,200);
+  assert.equal((await update()).status,400);
+  assert.equal((await design('missing')).defaults.max_parallel,7);
+  rmSync(join(data,'config.json'));
   const workspace = join(data, 'fixture'); mkdirSync(workspace); writeFileSync(join(workspace, 'input.txt'), 'fixture');
   // A stopped fixture contract permits an actual MCP event test without invoking any model.
   const fixture = new Engine({ dataRoot: join(data, 'seed'), adapters: { available: () => true } }); fixture.tick = async () => {};
@@ -73,6 +96,21 @@ test('real service + host stdio: discovery, private data, CSRF rejection and no 
   const run = fixture.ledger.read(seeded.id); run.status = 'attention'; run.tasks[0].state = 'failed';
   // Copy only the stopped contract into the service ledger.
   const { Ledger } = await import('../src/runtime/ledger.mjs'); const ledger = new Ledger(data); ledger.create(run, 'event-fixture'); ledger.close(); fixture.ledger.close();
+  const detailUrl = base + '/api/runs?events=0&run=' + run.id;
+  const detail = await fetch(detailUrl, {headers:{cookie}});
+  const etag = detail.headers.get('etag');
+  assert.ok(etag);
+  await detail.arrayBuffer();
+  const repeat = await fetch(detailUrl, {headers:{cookie,'if-none-match':etag}});
+  assert.equal(repeat.status,304);
+  assert.equal(await repeat.text(),'');
+  const config = join(data, 'config.json');
+  writeFileSync(config, JSON.stringify({ max_tasks: 10, max_parallel: 4, unrelated: 'private' }));
+  const current = {max_tasks: run.max_tasks, max_parallel: run.max_parallel};
+  assert.deepEqual(await design(run.id), {guide, defaults:{max_tasks:10,max_parallel:4}, current});
+  writeFileSync(config, '{invalid private data');
+  assert.deepEqual(await design(run.id), {guide, defaults:null, current});
+  rmSync(config);
   const host = spawn(process.execPath, [join(APP_ROOT, 'src/runtime/host.mjs')], { cwd: '/tmp', env: { ...process.env, COACT_DATA_DIR: data, COACT_HOST_AGENT: 'claude-code' }, stdio: ['pipe', 'pipe', 'pipe'] });
   host.stderr.resume(); const hostClosed = once(host, 'close'); const lines = createInterface({ input: host.stdout }); const pending = new Map(); let sequence = 0;
   const notifications = [];

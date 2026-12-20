@@ -179,7 +179,7 @@ export class Ledger extends EventEmitter {
       next_cursor: rows.length > 20 ? { created_at: last.created_at, id: last.id } : null };
   }
   active() {
-    return this.db.prepare("SELECT payload,revision FROM runs WHERE json_extract(payload,'$.status') IN ('active','attention','paused','integrating','review_requested','reviewing','accepted') ORDER BY created_at LIMIT 1000")
+    return this.db.prepare("SELECT payload,revision FROM runs WHERE json_extract(payload,'$.status') IN ('active','attention','paused','integrating','review_requested','reviewing','accepted') ORDER BY created_at,id")
       .all().map(row => ({ ...JSON.parse(row.payload), revision: row.revision }));
   }
   duplicate(key) {

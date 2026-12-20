@@ -3,19 +3,17 @@
 import { readFileSync, writeFileSync, readdirSync, lstatSync, realpathSync, mkdirSync, existsSync,
   copyFileSync, symlinkSync, constants, rmSync } from 'node:fs';
 import { join, dirname, relative, resolve, sep } from 'node:path';
-import { hash, configSnapshotLimits } from './config.mjs';
+import { hash, configSnapshotLimits, rawDevelopmentEntry } from './config.mjs';
 import { manifest, manifestHash, copySnapshot, relativePath } from './files.mjs';
 import { normalizeExecutionPolicy } from './execution-policy.mjs';
 import { validateGitBase, prepareGitBaseline, gitBaselineHash, gitBaselineIdentity } from './git-baseline.mjs';
 import { validateHostPermissions, executable } from './commands.mjs';
 
 export function developmentSettings(project, dataRoot, { fullAccess = false } = {}) {
-  let config;
-  try { config = JSON.parse(readFileSync(join(dataRoot, 'config.json'), 'utf8')); }
-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-  const canonical = realpathSync(project);
-  const settings = Object.entries(config.development_environments || {}).find(([path]) =>
-    path === canonical || (existsSync(path) && realpathSync(path) === canonical))?.[1];
+  const settings = rawDevelopmentEntry(project, dataRoot);
+  return validateRecipe(settings, project, dataRoot, fullAccess);
+}
+export function validateRecipe(settings, project, dataRoot, fullAccess = false) {
   if (!settings) return null;
   // Full access relaxes only AUXILIARY recipe declarations: invalid output or
   // fixture entries are ignored with a recorded diagnostic instead of blocking

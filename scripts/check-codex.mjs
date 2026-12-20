@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from '../src/store.mjs';
-import { DATA_ROOT } from '../src/runtime/config.mjs';
+import { DATA_ROOT, VERSION } from '../src/runtime/config.mjs';
 import { openMcp } from './mcp-client.mjs';
 
 let client, legacy;
@@ -20,13 +20,17 @@ try {
   if (!['coact_start', 'coact_observe', 'coact_wait', 'coact_control', 'coact_artifact', 'coact_review'].every(name => tools.includes(name))) throw new Error('The general workflow tools are missing. Reinstall Coact.');
   const capabilities = await client.call('coact_observe', { capabilities: true });
   const runs = await client.call('coact_observe', {});
-  legacy = await openMcp(configs.coact_legacy);
-  const health = await legacy.call('health_check');
-  const tasks = await legacy.call('list_tasks');
+  let legacyInfo = {legacy_enabled:false};
+  if (configs.coact_legacy) {
+    legacy = await openMcp(configs.coact_legacy);
+    const health = await legacy.call('health_check');
+    const tasks = await legacy.call('list_tasks');
+    legacyInfo = {legacy_enabled:true,legacy_task_count:tasks.length,claude_cli:health.claude_cli};
+  }
   console.log(JSON.stringify({ plugin: 'coact@coact-local', installed: true, enabled: true, coact: 'connected',
-    version: '0.2.0', installed_path: pluginPath, runtime_directory: configs.coact.cwd,
+    version: VERSION, installed_path: pluginPath, runtime_directory: configs.coact.cwd,
     data_directory: capabilities.data_directory, tools, adapters: capabilities.adapters,
-    recent_run_count: runs.length, legacy_task_count: tasks.length, claude_cli: health.claude_cli,
+    recent_run_count: runs.length, ...legacyInfo,
     detail_url: capabilities.detail_url,
     desktop_chat: 'Native tool loading in the actual chat is separate from this terminal check.' }, null, 2));
 } catch (error) { console.error(error.message); process.exitCode = 1; }

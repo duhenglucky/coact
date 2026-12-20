@@ -1,6 +1,6 @@
 import { request } from 'node:http';
 import { spawn } from 'node:child_process';
-import { openSync, closeSync } from 'node:fs';
+import { openSync, closeSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { APP_ROOT, prepareData, BUILD } from './config.mjs';
 
@@ -16,13 +16,23 @@ function rpc(paths, token, method, params, identity, { signal } = {}) {
     req.once('error', reject); req.end(body);
   });
 }
+// Reconnection can race a process that still has an older host loaded.
+// A responding socket is insufficient proof that our requested upgrade won.
+export function compatibleService(status) {
+  if (!BUILD.built_at) return true;
+  if (status.built_at === BUILD.built_at) {
+    try { return typeof status.installation_directory === 'string' && realpathSync(status.installation_directory) === realpathSync(APP_ROOT); }
+    catch { return false; }
+  }
+  return status.built_at > BUILD.built_at;
+}
 let starting;
 export async function connect(root) {
   const paths = prepareData(root);
   try {
     const identity = { role: 'leader', agent: 'codex', session: 'probe' };
     const status = await rpc(paths, paths.key, 'ping', {}, identity);
-    if (status.installation_directory !== APP_ROOT && BUILD.built_at > (status.built_at || 0)) {
+    if (!compatibleService(status)) {
       const update = await rpc(paths, paths.key, 'update', {}, identity);
       if (!update.accepted) return { ...paths, upgrade_pending: true };
       await new Promise(r => setTimeout(r, 150));
@@ -36,7 +46,11 @@ export async function connect(root) {
     finally { closeSync(log); }
     for (let attempt = 0; attempt < 50; attempt++) {
       await new Promise(r => setTimeout(r, 100));
-      try { await rpc(paths, paths.key, 'ping', {}, { role: 'leader', agent: 'codex', session: 'probe' }); return; }
+      try {
+        const status = await rpc(paths, paths.key, 'ping', {}, { role: 'leader', agent: 'codex', session: 'probe' });
+        if (compatibleService(status)) return;
+        if (attempt === 49) throw Error('An older Coact service reconnected. Reload older hosts and run npm run web again.');
+      }
       catch (error) { if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error; }
     }
     throw new Error('Coact local service did not start; inspect its private service log');

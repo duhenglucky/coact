@@ -1,3 +1,4 @@
+import { VERSION } from '../src/runtime/config.mjs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { statSync } from 'node:fs';
@@ -15,7 +16,7 @@ export async function openMcp(config) {
     pending.set(id, { resolve: reply => { clearTimeout(timer); pending.delete(id); if (reply.error) reject(new Error(reply.error.message)); else resolve(reply.result); }, reject: error => { clearTimeout(timer); reject(error); } });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
   });
-  try { await request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'coact-check', version: '0.2.0' } }); }
+  try { await request('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'coact-check', version: VERSION } }); }
   catch (error) { child.kill(); throw error; }
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   return { request, call: async (name, args = {}) => {

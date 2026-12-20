@@ -1,12 +1,15 @@
+import { preferences, savePreferences, initializePreferences } from './preferences.mjs';
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { MessageChannel, parentPort, workerData } from 'node:worker_threads';
-import { APP_ROOT, BUILD, DATA_ROOT, hash, secret } from './config.mjs';
+import { APP_ROOT, BUILD, DATA_ROOT, hash, secret, schedulingDefaults } from './config.mjs';
 import { json, jsonBody, same } from './http.mjs';
 import { RunList } from './run-list.mjs';
 
+try { initializePreferences(); }
+catch (error) { console.error('Cannot initialize Coact config:', error.code || error.name); }
 const sessions = new Map();
 const list = new RunList(DATA_ROOT);
 let uiPort;
@@ -35,15 +38,25 @@ const web = createServer(async (req, res) => {
         .replace(/<!-- coact:local-file-only -->[\s\S]*?<!-- \/coact:local-file-only -->/g, '')
         .replace('/style.css', '/style.css?v=' + assetVersion).replace('/app.js', '/app.js?v=' + assetVersion)); return;
     }
-    if (req.method === 'GET' && ['/app.js', '/titles.js', '/handoff.js', '/run-filter.js', '/verification.js', '/usage.js', '/attention.js', '/cleanup.js', '/storage.js', '/style.css'].includes(url.pathname)) {
+    if (req.method === 'GET' && ['/app.js', '/design.js', '/preferences.js', '/titles.js', '/handoff.js', '/run-filter.js', '/verification.js', '/usage.js', '/attention.js', '/cleanup.js', '/storage.js', '/style.css'].includes(url.pathname)) {
       res.writeHead(200, { 'content-type': url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
       res.end(readFileSync(join(APP_ROOT, 'web', url.pathname.slice(1)))); return;
     }
     const session = sessions.get(sid);
     if (!session || session.expires < Date.now()) { json(res, 401, { error: '请在本机浏览器打开 Coact 页面' }); return; }
+    if (req.method === 'GET' && url.pathname === '/api/design') {
+      // Only expose the two limits, never config.json or its parser diagnostics.
+      let defaults = null;
+      try { defaults = schedulingDefaults(DATA_ROOT); } catch { /* Keep the guide readable. */ }
+      const id = url.searchParams.get('run');
+      const current = id ? list.limits(id) : null;
+      const guide = readFileSync(join(APP_ROOT, 'design', 'README.md'), 'utf8');
+      json(res, 200, { guide, defaults, current });
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/api/run-list') {
       const before = url.searchParams.get('before');
-      const page = list.page(before === null ? null : JSON.parse(before));
+      const page = list.page(before === null ? null : JSON.parse(before), url.searchParams.get('filter') || 'all');
       const etag = '"' + hash(JSON.stringify(page)) + '"';
       res.setHeader('etag', etag);
       if (req.headers['if-none-match'] === etag) {
@@ -58,11 +71,23 @@ const web = createServer(async (req, res) => {
     } else if (req.method !== 'GET') {
       json(res, 403, { error: 'Only trusted user actions from the local page are accepted' }); return;
     }
+    if (url.pathname === '/api/preferences') {
+      if (req.method === 'POST') list.checkConfigDirectory(input?.directory);
+      const result = req.method === 'GET' ? preferences() : savePreferences(input);
+      json(res, 200, { ...result, csrf:session.csrf });
+      return;
+    }
     const { port1, port2 } = new MessageChannel();
     try {
       const response = once(port1, 'message');
-      parentPort.postMessage({ request: { method: req.method, path: req.url, csrf: session.csrf, input }, port: port2 }, [port2]);
-      const [{ status, body }] = await response;
+      parentPort.postMessage({ request: { method: req.method, path: req.url, csrf: session.csrf, validator:req.headers['if-none-match'], input }, port: port2 }, [port2]);
+      const [{ status, body, etag }] = await response;
+      if (etag) res.setHeader('etag',etag);
+      if (status === 304) {
+        res.writeHead(304, { 'cache-control':'private, no-cache' });
+        res.end();
+        return;
+      }
       json(res, status, body);
     } finally { port1.close(); }
   } catch (error) { json(res, 400, { error: error.message }); }

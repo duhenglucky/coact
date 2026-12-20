@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { DATA_ROOT } from './config.mjs';
+import { DATA_ROOT, configFile } from './config.mjs';
 
 export const COORDINATION_DEFAULTS = Object.freeze({
   wait_response_ms: 55000,
@@ -18,12 +17,16 @@ export const COORDINATION_DEFAULTS = Object.freeze({
 export function coordinationPolicy(root = DATA_ROOT) {
   let config;
   try {
-    config = JSON.parse(readFileSync(join(root, 'config.json'), 'utf8'));
+    config = JSON.parse(readFileSync(configFile(root), 'utf8'));
   } catch (error) {
     if (error.code === 'ENOENT') return { ...COORDINATION_DEFAULTS };
     throw new Error(`Cannot read Coact coordination policy: ${error.message}`);
   }
 
+  return validateCoordination(config);
+}
+
+export function validateCoordination(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
     throw new Error('config.json must be a JSON object');
   }
