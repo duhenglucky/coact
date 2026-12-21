@@ -30,7 +30,11 @@
 
 新建 Claude Code 任务默认采用 `native`：Claude 用自己的搜索、读写和命令工具完成开发及自测，Coact 保留接单、补充消息、提交和后续独立验收。首版只在项目已有“完全访问”授权时启动；缺少授权会在网页和聊天显示阻塞，由用户决定。Coact 不自动开启开关、不传入跳过权限参数，Claude 原有 deny/ask 规则仍然有效。关闭开关会请求停止正在运行的原生会话，实际退出状态另行核对。
 
-如果明确需要旧受控路径，可以在新任务指定 `execution_mode=coact_proxy`；活动任务和历史任务不会因升级自动切换。其他应用逐个适配原生工具，当前没有原生能力的执行端继续如实使用已验证模式。
+Antigravity 作为执行器时仅支持 `executor=antigravity`、`execution_mode=native`。Coact 使用 [agy 无界面模式](https://antigravity.google/docs/cli/headless/) 在独立工作区启动一个会话，通过标准输入传入任务、上次评审意见和已有留言。启动后追加的留言只会在下次启动时读取。执行器必须明确请求验收并提供摘要。登录失败、拒绝执行、会话不匹配或缺少结构化提交时，Coact 保留阻塞原因。用量取最终结果，缺失值保留为未知。Antigravity 作为发起方时仍由原聊天验收。
+
+Coact 查找 `agy` 时优先使用 `COACT_ANTIGRAVITY_PATH`，然后检查用户常用安装目录、Homebrew、Coact 数据目录下的 `tools/agy` 和 PATH。非标准路径可在安装时运行 `COACT_ANTIGRAVITY_PATH="$(command -v agy)" npm run install:codex`。若直接指定 Coact 私有副本，登录时使用该可执行文件的完整路径加 `login`。见[并行示例](codex-quickstart.md#双执行器并行开发)。
+
+Claude Code 如果明确需要旧受控路径，可以在新任务指定 `execution_mode=coact_proxy`；活动任务和历史任务不会因升级自动切换。其他应用逐个适配原生工具，当前没有原生能力的执行端继续如实使用已验证模式。
 
 原生会话提交后先显示“等待退出及交接检查”，Coact 确认会话及已观察到的子进程结束，再冻结成果并请求验收。执行者自测不等于 Reviewer 的独立证据；配置的 V1 门禁在交接时由现有验证器单独采集，仍不能替代 V2 等后续门禁。首版关闭 Claude 的原生后台任务功能；拥有完整用户权限的进程若主动逃逸监控，不能宣称强隔离或绝对无残留。`-p` 原生工具执行不提供 `claude attach` 实时接入。
 

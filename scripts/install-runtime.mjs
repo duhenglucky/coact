@@ -50,6 +50,7 @@ export function bundle() {
   const nativeCodex = process.env.CODEX_CLI_PATH && existsSync(process.env.CODEX_CLI_PATH) ? process.env.CODEX_CLI_PATH : null;
   const waiting = hostServerSettings(coordinationPolicy(DATA_ROOT));
   const env = { COACT_DATA_DIR: DATA_ROOT, COACT_CLAUDE_PATH: locate('COACT_CLAUDE_PATH', 'claude'),
+    ...(process.env.COACT_ANTIGRAVITY_PATH ? {COACT_ANTIGRAVITY_PATH:process.env.COACT_ANTIGRAVITY_PATH} : {}),
     COACT_CODEX_PATH: process.env.COACT_CODEX_PATH || nativeCodex || locate('COACT_CODEX_PATH', 'codex'), ...waiting.env };
   const server = agent => ({ type: 'stdio', command: process.execPath, args: [join(directory, 'src', 'runtime', 'host.mjs')],
     cwd: directory, env: { ...env, COACT_HOST_AGENT: agent }, tool_timeout_sec: waiting.tool_timeout_sec });

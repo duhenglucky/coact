@@ -1,3 +1,4 @@
+import { agentDefinition, isKnownAgent } from './agents.mjs';
 // Execution model is independent of the command sandbox/backend. Existing
 // records without a model retain the proxy protocol, including after recovery.
 export const PROXY_EXECUTION = 'coact_proxy';
@@ -8,6 +9,8 @@ export function executionMode(task) { return task?.execution_mode ?? PROXY_EXECU
 export function selectExecutionMode(agent, requested, adapters) {
   const mode = requested ?? adapters.defaultExecutionMode?.(agent) ?? PROXY_EXECUTION;
   if (![PROXY_EXECUTION, NATIVE_EXECUTION].includes(mode)) throw new Error('Unknown execution_mode');
+  if (mode === PROXY_EXECUTION && isKnownAgent(agent) && agentDefinition(agent).native_only)
+    throw Error(agent + ' requires execution_mode=native and project Full access');
   if (mode === NATIVE_EXECUTION && !adapters.supportsNative?.(agent))
     throw new Error(`${agent} has no verified native execution adapter`);
   return mode;

@@ -11,7 +11,7 @@
 // cli / env_path: the executable that drives this Agent and its trusted path
 //   override; null for reserved names, where there is nothing to launch.
 // adapter: the adapter session family that knows how to drive this Agent
-//   ('codex' restricted-proxy CLI, 'claude-code' native-capable CLI), null
+//   ('codex' proxy, 'claude-code' native or proxy, 'antigravity' native), null
 //   for reserved names.
 // native: native execution support (requires the existing trusted project
 //   Full access grant; native deny/ask rules stay effective).
@@ -28,10 +28,10 @@ const DEFINITIONS = Object.freeze({
     id: 'claude-code', cli: 'claude', env_path: 'COACT_CLAUDE_PATH', adapter: 'claude-code',
     native: true, implemented: true, default_executor: 'codex',
   }),
-  // MCP leader only. Execution and managed review require a CLI adapter.
+  // Desktop leader and native CLI executor. Only the original chat reviews.
   'antigravity': Object.freeze({
-    id: 'antigravity', cli: null, env_path: null, adapter: null,
-    native: false, implemented: false, default_executor: 'claude-code', leader_only: true,
+    id: 'antigravity', cli: 'agy', env_path: 'COACT_ANTIGRAVITY_PATH', adapter: 'antigravity',
+    native: true, implemented: true, default_executor: 'claude-code', native_only: true, managed_review: false,
   }),
   // Reserved protocol names: known to coordination so a host may introduce
   // itself, but never claimed executable and never auto-scheduled.

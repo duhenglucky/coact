@@ -278,7 +278,7 @@ export class Engine {
   }
   start(input, who) {
     if (who.role !== 'leader') throw new Error('Only a host leader can start a run');
-    if (input.background_review === true && isKnownAgent(who.agent) && agentDefinition(who.agent).leader_only)
+    if (input.background_review === true && isKnownAgent(who.agent) && agentDefinition(who.agent).managed_review === false)
       throw new Error('This leader reviews in its original chat; managed background review is unavailable');
     const key = requireText(input.request_key, 'request_key', 200);
     const idem = hash(who.agent + ':' + who.session + ':' + key);
@@ -309,7 +309,8 @@ export class Engine {
       const id = requireText(item.key, 'task key', 80);
       if (!/^[a-zA-Z0-9_-]+$/.test(id) || keys.has(id)) throw new Error('Task keys must be unique simple identifiers'); keys.add(id);
       const executor = requireText(item.executor, 'executor', 60);
-      if (!this.adapters?.available(executor)) throw new Error(`${executor} has no verified automatic adapter; inspect capabilities first`);
+      if (!this.adapters?.available(executor))
+        throw new Error(this.adapters?.probe?.(executor)?.reason || `${executor} has no verified automatic adapter; inspect capabilities first`);
       const execution_mode = selectExecutionMode(executor, item.execution_mode ?? input.execution_mode, this.adapters);
       const writable_paths = writablePaths(item.writable_paths);
       if (!Array.isArray(item.acceptance_criteria) || !item.acceptance_criteria.length) throw new Error('Each task needs acceptance_criteria');
@@ -1440,6 +1441,14 @@ export class Engine {
       }
       const handle = this.adapters.launch({ agent, workspace: task.workspace, directory, token, dataRoot: this.root, role, effort: run.effort,
         project: run.workspace, execution_mode: mode,
+        ...(agent === 'antigravity' && role === 'executor' ? {
+          assignment: {task_id:task.id,objective:task.objective,writable_paths:task.writable_paths,
+            acceptance_criteria:task.criteria,verification_commands:task.verification_commands,
+            gates:task.verification_plan?.gates?.filter(g=>g.layer==='V1'),
+            previous_review:task.reviews?.at(-1)?.notes,messages:this.ledger.messages(run.id,task.id)},
+          onClaim: () => this.claim(this.ledger.authorize(token)),
+          onSubmit: summary => this.submit(this.ledger.authorize(token), {summary})
+        } : {}),
         onEvent: data => {
           if (data.type === 'adapter.usage') {
             this.saveUsage(run.id, { task_id: task.id, role, attempt_id: attempt, agent }, data.usage);
@@ -1877,7 +1886,7 @@ export class Engine {
         if (run.status === 'reviewing') run.status = 'review_requested';
       }
       run.leader = who.agent; run.leader_session = who.session;
-      if (agentDefinition(who.agent).leader_only) run.background_review = false;
+      if (agentDefinition(who.agent).managed_review === false) run.background_review = false;
       this.ledger.event(run.id, who.agent, null, 'leader.resumed', { previous, session: who.session, reason: input.reason || 'User requested continuation' });
     } else this.leader(run, who);
     if (input.action === 'rename') {
@@ -1894,6 +1903,8 @@ export class Engine {
       const message = requireText(input.reason, 'reason');
       if (message.length > 4000) throw new Error('note is limited to 4000 characters; reference a document for longer context');
       const seq = this.ledger.event(run.id, who.agent, input.task_id || null, 'coordination.note', { task_id: input.task_id, message });
+      if (run.tasks.some(task => task.executor === 'antigravity' && (!input.task_id || input.task_id === task.id)))
+        return { id:run.id, seq, recorded:true, restarted:false, delivery:'Antigravity reads notes only at its next launch. Other executors can read them on their next assignment check. No active session is interrupted.' };
       return { id: run.id, seq, recorded: true, restarted: false, delivery: 'Available on the next get_assignment/read_context(messages). Does not interrupt or restart the agent; no automatic wake-up of an ended session.' };
     }
     if (input.action === 'cancel' || input.action === 'pause') {
@@ -1949,7 +1960,7 @@ export class Engine {
     }
     if (input.action === 'background') {
       if (typeof input.background_review !== 'boolean') throw new Error('background_review must be a boolean');
-      if (input.background_review && agentDefinition(run.leader).leader_only)
+      if (input.background_review && agentDefinition(run.leader).managed_review === false)
         throw new Error('This leader reviews in its original chat; managed background review is unavailable');
       run.background_review = input.background_review; this.ledger.save(run);
       if (!run.background_review) {

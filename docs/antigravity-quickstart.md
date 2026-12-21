@@ -2,6 +2,8 @@
 
 **Antigravity 发任务并验收，Codex CLI 和 Claude Code 并行开发。** 本指南面向 macOS。两个执行器都需要已安装并登录的 CLI。Codex CLI 可使用已有 ChatGPT 账号，无需给两个执行器安装 Coact 插件。
 
+如果希望在 Codex 中指派 Antigravity 做任务，请看[双执行器并行开发](codex-quickstart.md#双执行器并行开发)。仅作为执行器无需执行下面的安装步骤。
+
 ## 1. 安装全局入口
 
 从 [GitHub](https://github.com/duhenglucky/coact) 选择 **Code → Download ZIP** 并完整解压，或用 `git clone https://github.com/duhenglucky/coact.git` 下载。找到包含 `package.json`、`scripts` 和隐藏目录 `.agents` 的文件夹。下面两种方式**任选一种**。

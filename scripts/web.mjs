@@ -14,7 +14,7 @@ try {
     if (!candidate.startsWith(join(DATA_ROOT, 'runtime') + '/') || !existsSync(join(candidate, 'src/runtime/client.mjs')))
       throw new Error('Coact runtime receipt is invalid; reinstall the Coact runtime.');
     directory = candidate;
-    for (const name of ['COACT_CLAUDE_PATH', 'COACT_CODEX_PATH'])
+    for (const name of ['COACT_CLAUDE_PATH', 'COACT_CODEX_PATH', 'COACT_ANTIGRAVITY_PATH'])
       if (!process.env[name] && typeof installed.env?.[name] === 'string') process.env[name] = installed.env[name];
   } else if (!process.env.COACT_CODEX_PATH && process.env.CODEX_CLI_PATH) process.env.COACT_CODEX_PATH = process.env.CODEX_CLI_PATH;
   const { invoke } = await import(pathToFileURL(join(directory, 'src/runtime/client.mjs')).href);

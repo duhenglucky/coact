@@ -45,6 +45,8 @@ greet(' Coact ') 返回 'Hello, Coact!'，空白或非字符串抛出 TypeError�
 
 发送后直接到[第 3 步](#3-查看交付)。找不到插件时看 [Codex 接入指南](docs/codex-quickstart.md#排查)。
 
+想同时派给两个执行器？[让 Codex 同时指挥 Antigravity 和 Claude Code](docs/codex-quickstart.md#双执行器并行开发)，按指南检查 `agy` 登录和项目权限，再复制并行任务。
+
 ### Antigravity
 
 ```sh

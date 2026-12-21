@@ -16,13 +16,13 @@ const gateSchema = schema({ id: text, layer: { enum: ['V0', 'V1', 'V2', 'V3', 'V
   expected_reports: { type: 'array', items: schema({ path: text, type: text }, ['path', 'type']) },
   required_scenarios: strings }, ['id', 'layer', 'command']);
 const verificationPlan = { type: 'object', properties: { gates: { type: 'array', items: gateSchema } }, required: ['gates'], additionalProperties: false };
-const executionModeSchema = { enum: ['native', 'coact_proxy'], description: 'Native uses the agent own development tools and minimal Coact handoff. Requires a supported adapter and existing project Full access. coact_proxy retains the legacy restricted tools. Existing tasks never switch automatically.' };
+const executionModeSchema = { enum: ['native', 'coact_proxy'], description: 'Antigravity (agy) supports native only. Claude Code supports native or coact_proxy. Codex uses coact_proxy. Native uses the agent’s own tools. Requires a supported adapter and existing project Full access. coact_proxy retains the legacy restricted tools. Existing tasks never switch automatically.' };
 const taskSchema = schema({ key: text, title: { type: 'string', maxLength: 80 }, objective: text, executor: text, writable_paths: strings,
   execution_mode: executionModeSchema, acceptance_criteria: strings, dependencies: strings, verification_commands: verification, verification_plan: verificationPlan },
   ['key', 'objective', 'executor', 'writable_paths', 'acceptance_criteria']);
 const ref = { run_id: text, task_id: text };
 export const hostTools = [
-  { name: 'coact_start', description: 'Delegate real local project work. The invoking agent/session becomes leader by default. Automatically checks adapters and creates isolated snapshots. Provide a concise outcome-based title for the run and every task, in the user language; keep detailed requirements in objective. Provide concrete writable paths and acceptance criteria. Start only explicitly requested collaboration; reuse request_key when retrying an uncertain call.',
+  { name: 'coact_start', description: 'Delegate real local project work. The invoking agent/session becomes leader by default. Automatically checks adapters and creates isolated snapshots. Provide a concise outcome-based title for the run and every task, in the user language; keep detailed requirements in objective. For parallel work use tasks with disjoint writable_paths, e.g. executors antigravity and claude-code, and explicit acceptance criteria. Start only explicitly requested collaboration; reuse request_key when retrying an uncertain call.',
     inputSchema: schema({ title: { type: 'string', maxLength: 80 }, objective: text, workspace: text, request_key: text, executor: text,
       writable_paths: strings, acceptance_criteria: strings, verification_commands: verification, execution_mode: executionModeSchema,
       tasks: { type: 'array', items: taskSchema }, delivery: { enum: ['apply', 'patch'] }, background_review: { type: 'boolean' },

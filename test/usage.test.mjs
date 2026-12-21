@@ -124,3 +124,18 @@ test('phase totals use session totals once, preserve unknowns and separate indep
   assert.equal(dev.totals.input_tokens.value, 33); assert.equal(dev.totals.cache_read_tokens.value, 20); assert.equal(dev.totals.output_tokens.value, 5);
   assert.equal(review.totals.input_tokens.value, null); assert.equal(review.totals.input_tokens.complete, false); assert.equal(summary.totals.input_tokens.value, 33);
 });
+test('Antigravity counts the final result once and preserves cached and thinking subsets', () => {
+  const o = observer('antigravity');
+  o.observe({event:'init',init:{model:'example-model'}});
+  const usage = {input_tokens:100,cache_read_tokens:80,output_tokens:20,thinking_tokens:12};
+  o.observe({event:'step_update',step_update:{usage}});
+  const result = {event:'result',result:{status:'SUCCESS',usage}};
+  o.observe(result); o.observe(result); o.finish({code:0});
+  const {coverage, totals, models} = o.last();
+  assert.equal(coverage,'reported');
+  assert.equal(models[0].model,'example-model');
+  assert.equal(totals.input_tokens,100);
+  assert.equal(totals.output_tokens,20);
+  assert.equal(totals.cache_read_tokens,80);
+  assert.equal(totals.reasoning_tokens,12);
+});

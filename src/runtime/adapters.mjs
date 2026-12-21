@@ -1,3 +1,4 @@
+import { agyExecutable, probeAntigravity, antigravitySession } from './antigravity.mjs';
 import { launchWithConfig } from '../private-config.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, createWriteStream } from 'node:fs';
@@ -90,12 +91,18 @@ export class Adapters {
     // A reserved or unknown Agent has no CLI of its own and must never fall
     // through to another Agent's executable (the previous Codex fallback).
     if (!definition.implemented) throw new Error(`${agent} has no implemented adapter; there is no CLI to launch`);
+    if (definition.adapter === 'antigravity') return agyExecutable();
     return process.env[definition.env_path] || definition.cli;
   }
   probe(agent) {
-    if (isKnownAgent(agent) && agentDefinition(agent).leader_only)
-      return { agent, automatic: false, status: 'leader_only', capabilities: ['mcp_leader', 'dispatch', 'independent_review'],
-        execution_modes: [], managed_review: false };
+    if (agent === 'antigravity') {
+      const binary = this.executable(agent);
+      const cached = this.cache.get(agent);
+      if (cached && cached.binary === binary && Date.now() < cached.until) return cached.entry;
+      const entry = probeAntigravity(binary);
+      this.cache.set(agent,{binary,entry,until:Date.now() + 30000});
+      return entry;
+    }
     // Reserved names and unknown ids share the same honest 'not_adapted'
     // shape; neither is ever probed through another Agent's CLI.
     if (!isKnownAgent(agent) || !agentDefinition(agent).implemented)
@@ -112,7 +119,7 @@ export class Adapters {
   }
   available(agent) { return this.probe(agent).automatic; }
   capabilities() { return AGENT_IDS.map(agent => this.probe(agent)); }
-  launch({ agent, workspace, directory, token, dataRoot, role = 'executor', effort, project, execution_mode = PROXY_EXECUTION, onEvent = () => {}, onExit = () => {} }) {
+  launch({ agent, workspace, directory, token, dataRoot, role = 'executor', effort, project, assignment, onClaim, onSubmit, execution_mode = PROXY_EXECUTION, onEvent = () => {}, onExit = () => {} }) {
     const definition = agentDefinition(agent);
     if (!this.available(agent)) throw new Error(`${agent} is unavailable`);
     // The monitoring cadence of native tool-request progress is coordination
@@ -124,8 +131,12 @@ export class Adapters {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const worker = { command: process.execPath, args: [join(APP_ROOT, 'src', 'runtime', 'worker.mjs')], cwd: APP_ROOT,
       env: { COACT_DATA_DIR: dataRoot, COACT_WORKER_TOKEN: token } };
-    let args, config;
-    if (definition.adapter === 'claude-code') {
+    let args, config, agy;
+    if (definition.adapter === 'antigravity') {
+      if (!native) throw Error('Antigravity supports native execution only, without managed review');
+      agy = antigravitySession({workspace,assignment,effort,onClaim,onSubmit,onEvent,cadence:nativeProgressMs});
+      args = agy.args;
+    } else if (definition.adapter === 'claude-code') {
       config = join(directory, 'mcp.json');
       const names = role === 'reviewer' ? ['get_assignment', 'read_context', 'inspect_artifact', 'verify', 'review'] : native ? COORDINATION_TOOLS : ['get_assignment', 'read_context', 'read_file', 'write_file', 'verify', 'submit'];
       args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--tools', native ? NATIVE_CLAUDE_TOOLS.join(',') : '', '--strict-mcp-config', '--mcp-config', config,
@@ -165,7 +176,9 @@ export class Adapters {
     const err = createWriteStream(join(directory, 'stderr.log'), { flags: 'a', mode: 0o600 });
     const env = definition.adapter === 'codex' ? codexEnvironment() : { ...process.env }; delete env.CLAUDECODE; delete env.COACT_WORKER_TOKEN;
     if (native) {
-      env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = '1';
+      if (agy) {
+        for (const key of Object.keys(env)) if (key.startsWith('COACT_')) delete env[key];
+      } else env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = '1';
       env.TMPDIR = join(workspace, '.coact-tmp'); mkdirSync(env.TMPDIR, { recursive: true, mode: 0o700 });
     }
     const launch = () => spawn(this.executable(agent), args, { cwd: workspace, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -192,6 +205,12 @@ export class Adapters {
         try {
           const event = JSON.parse(line);
           usage.observe(event);
+          if (agy) {
+            try { agy.observe(event); }
+            catch (error) { lastError ||= error.message; }
+            // Never persist raw model text, thought streams or echoed contracts.
+            continue;
+          }
           if (observeStream(event)) continue;
           if (!(event.type === 'system' && event.subtype === 'thinking_tokens')) {
             delete event.thinking_display;
@@ -226,11 +245,14 @@ export class Adapters {
     });
     let settled = false;
     const finish = (code, reason) => { if (settled) return; settled = true; usage.finish({ code });
-      if (native) onEvent({ type: 'adapter.native_summary', tool_counts: toolCounts, source: 'native tool requests; not independent verification' });
+      if (agy) {
+        lastError ||= agy.failure();
+        if (lastError) onEvent({type:'adapter.error',message:lastError});
+      } else if (native) onEvent({ type: 'adapter.native_summary', tool_counts: toolCounts, source: 'native tool requests; not independent verification' });
       out.end(); err.end(); onExit({ code, reason: lastError || reason }); };
     child.once('error', error => finish(-1, error.message)); child.once('close', (code, signal) => finish(code, signal || ''));
     child.stdin.on('error', () => {});
-    child.stdin.end(native ? NATIVE_EXECUTOR_PROMPT : role === 'reviewer'
+    child.stdin.end(agy ? agy.stdin : native ? NATIVE_EXECUTOR_PROMPT : role === 'reviewer'
       ? 'You are the independent reviewer in a Coact managed session. Use only coact_worker MCP. Call get_assignment. Use read_context to fully read any truncated contract/review, fetch reports by ID and follow next_offset until null. Inspect the full actual changed files, independently verify the acceptance criteria, then call review with the exact request and artifact hash and independent evidence IDs. Use action changes if there is a concrete defect. Never approve your own implementation or infer success from worker claims. Finish after the review is recorded.'
       : 'You are a Coact executor. Use only coact_worker MCP tools. First call get_assignment. The latest previous_reviews notes are the primary instructions for rework; repair those concrete defects before repeating old tests. If contract_truncated or notes_truncated, read_context contract/reviews and follow next_offset until null BEFORE working. Use read_context files/reports for full indexes and logs. A sandbox_environment failure is not a code failure or success; record it once and use compatible checks without bypassing isolation. Read progressively: search with read_file query, read matching line ranges, batch related files with files, or request limit=30000 for necessary complete source. Keep digests and use if_digest for unchanged files. Before submitting, get_assignment again to check supplementary messages; read_context messages for full notes. Do not repeat unchanged successful checks or known blocked operations. Read relevant files, implement the task via write_file within writable_paths, verify via the sandboxed verify tool, and submit a concise summary. If verify returns running, keep querying verify with command_id only until completed; do not restart it or submit while it runs. There is no task execution time limit. If verify returns approval_required, do not claim it ran or try another route; either continue independent work or finish with the task awaiting user approval. No external tools, other agents, native edits, commands or network. Do not write native-agent memory or files outside the assigned writable paths. Submission explicitly requests the leader to review. Keep the submission summary below 3000 characters (the enforced maximum is 4000 characters); include the API names, test outcomes and blockers concisely. Finish only after submit confirms.');
     return { child, pid: child.pid, stamp: processStamp(child.pid), agent, role, execution_mode: native ? NATIVE_EXECUTION : PROXY_EXECUTION };

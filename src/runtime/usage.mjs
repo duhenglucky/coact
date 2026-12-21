@@ -61,6 +61,18 @@ export function createUsageObserver(agent, emit) {
             cache_read_tokens: count(u.cached_input_tokens), cache_write_tokens: null, reasoning_tokens: count(u.reasoning_output_tokens), estimated_cost_usd: null });
           terminal = true; publish();
         }
+      } else if (agent === 'antigravity' && event.event === 'init') {
+        model = modelName(event.init?.model);
+      } else if (agent === 'antigravity' && event.event === 'result' && !terminal) {
+        terminal = true;
+        const u = event.result?.usage;
+        failed = event.result?.status !== 'SUCCESS';
+        if (u && (!failed || u.input_tokens || u.output_tokens)) {
+          resultRows = [{model:modelName(event.result.model) ?? model,input_tokens:count(u.input_tokens),
+            output_tokens:count(u.output_tokens),cache_read_tokens:count(u.cache_read_tokens),
+            cache_write_tokens:null,reasoning_tokens:count(u.thinking_tokens),estimated_cost_usd:null}];
+        }
+        publish();
       } else if (agent === 'claude-code') {
         if (event.type === 'system' && event.subtype === 'init') model = modelName(event.model);
         if (event.type === 'assistant' && !event.parent_tool_use_id && typeof event.message?.id === 'string' && event.message.usage) {

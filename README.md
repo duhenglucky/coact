@@ -13,6 +13,8 @@
 | Codex | [Codex 接入指南](docs/codex-quickstart.md) · [复制安装指令](docs/codex-quickstart.md#复制给-codex) | [让 Claude Code 开发，Codex 验收](QUICKSTART.md#codex) |
 | Antigravity | [Antigravity 接入指南](docs/antigravity-quickstart.md) · [复制安装指令](docs/antigravity-quickstart.md#复制给-antigravity) | [让 Codex CLI 和 Claude Code 并行开发](QUICKSTART.md#antigravity) |
 
+[让 Codex 同时指挥 Antigravity 和 Claude Code](docs/codex-quickstart.md#双执行器并行开发)。已有 Codex 插件的用户更新后即可使用，Antigravity 执行任务需要本机 `agy`。
+
 ### 在终端安装
 
 以下步骤面向 **macOS、Node.js 24+ 和 npm**。两个示例都需要已登录的 `codex` 和 `claude` 命令。Codex CLI 可使用已有 ChatGPT 账号。
@@ -39,7 +41,7 @@ cd coact
 
 > 使用 Coact，为导出功能补齐空数据处理和使用说明。先确认可修改的文件，再拆分互不冲突的子任务。由当前聊天持续跟进，读取源码并独立运行项目测试。发现问题就退回修复，通过后再集成，给我交接链接、测试结果和文件位置。
 
-- **权限**　入门示例显式使用 `coact_proxy` 受控模式。新建 Claude Code 任务默认使用原生模式，需要项目已获“完全访问”授权。仅对可信项目在网页“项目设置”中开启，之后命令可按当前用户权限访问文件、网络和本机服务。关闭只影响后续命令。[执行模式与授权](docs/usage.md#执行方使用自己的工具)
+- **权限**　入门示例显式使用 `coact_proxy` 受控模式。Antigravity 执行任务仅支持原生模式，Claude Code 默认使用原生模式，需要项目已获“完全访问”授权。仅对可信项目在网页“项目设置”中开启，之后命令可按当前用户权限访问文件、网络和本机服务。关闭只影响后续命令。[执行模式与授权](docs/usage.md#执行方使用自己的工具)
 - **跟进**　子任务没有单次执行时限。原聊天通过 `coact_wait` 等待交接，提交后由 Leader 检查冻结成果并保存结论。关闭聊天后记录仍保留，网页不会唤醒已结束的对话。[中断与接续](docs/usage.md#原聊天等待接手与收口)
 - **并行**　默认不限制子任务总数，最多同时执行 2 项。可以直接在聊天中指定并行数。执行者使用独立工作区，写入范围不得重叠，集成发现冲突会停下。[并发、快照与 pnpm 验证配置](docs/configuration.md)
 - **数据和用量**　服务及记录保存在本机，执行器沿用各自的模型服务。用量统计取自 Coact 启动的会话，不含外部 Leader 聊天。`npm run service` 可查看数据目录，其中含私有日志和凭据，请勿整体分享。[统计口径](docs/usage.md#用量统计) · [渐进式读取](docs/usage.md#渐进式读取与协作成本)

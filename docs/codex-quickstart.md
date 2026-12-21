@@ -1,6 +1,6 @@
 # Codex 接入指南
 
-**Codex 发任务并验收，Claude Code 写代码。** 本指南以 macOS 上的 Codex 桌面应用为例。安装插件需要 Codex CLI，执行任务需要已登录的 Claude Code CLI。无需给 Claude Code 安装插件或单独开聊天。
+**Codex 发任务并验收，可单独指派 Claude Code，也可让它与 [Antigravity 并行开发](#双执行器并行开发)。** 本指南以 macOS 上的 Codex 桌面应用为例。安装插件需要 Codex CLI，执行任务需要已登录的 Claude Code CLI。无需给 Claude Code 安装插件或单独开聊天。
 
 ## 1. 安装插件
 
@@ -63,6 +63,24 @@ node --test hello.test.mjs
 ```
 
 以后直接在业务项目里新建聊天，选中 `@coact`，说明要做的功能、允许修改的文件和验收条件。无需每个项目重新安装。
+
+## 双执行器并行开发
+
+1. 在本机按 [Google 官方说明](https://antigravity.google/docs/getting-started/?tab=cli) 安装 Antigravity CLI。确认 `agy --version` 和 `claude --version` 可用。首次使用运行 `agy login`，并确认 Claude Code 已登录。仅作为执行器时，无需安装 Antigravity 的 Coact 插件。已有旧版 Coact 时先[更新并重启](../QUICKSTART.md#更新与重启)。
+2. 在 Codex 打开一个可信的空项目。在 [Coact 网页](http://127.0.0.1:59595/) 的「Agent 接入」确认两项 CLI 可用。Antigravity 使用原生工具，需要你在「项目设置」为该项目开启「完全访问」。如果项目还未出现，可先派发，出现授权提示时再选择该项目。开启后，执行器能以当前用户权限访问本机文件和网络，独立工作区只用于分离修改。
+3. 在 Codex 选择 `@coact`，粘贴这段话。
+
+```text
+用 Coact 在当前项目创建一个协作，你是 Codex Leader，先检查两个执行器均可用。
+max_parallel=2，background_review=false，delivery=patch。并行派发两个无依赖任务，均使用 native。
+1. antigravity 只写 sum.mjs 和 sum.test.mjs，导出 sum(a,b)，测试正数与负数相加。
+2. claude-code 只写 greet.mjs 和 greet.test.mjs，导出 greet(name)，测试 greet("Ada") 返回 "Hello, Ada!"。
+使用 Node 内置测试，不安装依赖。缺少权限或登录时告诉我，不替换执行器。
+持续跟进，在本聊天分别检查源码并独立运行测试，再组合运行 node --test sum.test.mjs greet.test.mjs。
+保存验收结论，返回协作链接和补丁位置，不覆盖原项目。
+```
+
+成功后在同一个协作 ID 下应看到两条交接记录和整体验收结论。某一项失败时，保留另一项成果，按原协作 ID 排查。不要重新创建整个协作。
 
 ## 排查
 
