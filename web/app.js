@@ -49,12 +49,12 @@ function readingDetails() {
 function updateReadingNotice() {
   $('reading-update').hidden = isGlobal() || (!runUpdatePending && !usageUpdatePending);
 }
-const filterLabels = { all: '全部', active: '进行中', review: '待验收', attention: '需处理', done: '已结束' };
+const filterLabels = { all: '全部', active: '进行中（含验收）', review: '待验收', stale: '等待接手', attention: '需处理', done: '已结束' };
 const names = { codex: 'Codex', 'claude-code': 'Claude Code', antigravity: 'Antigravity', workbuddy: 'WorkBuddy', officeagent: 'Office Agent', customagent: 'Custom Agent', coact: 'Coact', user: '你' };
 const agent = id => names[id] || id || 'Coact';
 const states = {active:'协作中',queued:'等待执行',launching:'正在连接',running:'正在实现',review_requested:'等待接收 review',reviewing:'正在验收',accepted:'验收通过',changes_requested:'需要返工',integrating:'正在集成验证',completed:'已完成',paused:'已暂停',pausing:'正在暂停',cancelling:'正在停止',cancelled:'已停止',failed:'执行失败',attention:'需要处理',waiting_user:'等待授权'};
-const labels = {'title.changed':'更新任务标题','run.created':'建立协作','task.assigned':'下发任务','task.claimed':'确认接单','artifact.submitted':'保存成果版本','review.requested':'提交成果并请求 review','review.started':'接收并开始 review','review.accepted':'验收通过','review.changes_requested':'退回修复','verification.started':'开始验证','verification.completed':'保存验证证据','verification.cancelled':'验证已停止','approval.requested':'请求你的授权','approval.approved':'授权已批准','approval.denied':'拒绝操作','session.exited':'执行会话退出','session.failed':'执行端启动失败','adapter.error':'原生连接错误','adapter.retry':'执行端正在续接','integration.started':'集成成果','integration.blocked':'集成需处理','run.completed':'完成集成与验证','run.cancelled':'停止任务','run.paused':'暂停任务','leader.resumed':'接续协调会话','task.retry_requested':'重新分派','task.contract_changed':'更新任务约定','worker.operation_rejected':'操作被拒绝','workspace.baseline_captured':'保存任务输入','workspace.baseline_fallback':'使用独立文件副本','workspace.cleanup':'清理临时工作区','project.permissions_changed':'更新项目权限','verification.preflight_completed':'完成前置检查','verification.preflight_blocked':'前置检查需处理'};
-const keyEvents = new Set(['task.assigned','task.claimed','review.requested','review.started','review.accepted','review.changes_requested','session.failed','adapter.error','adapter.retry','approval.requested','approval.approved','approval.denied','integration.started','integration.blocked','run.completed','run.cancelled','run.paused','leader.resumed','task.retry_requested','task.contract_changed','worker.operation_rejected','project.permissions_changed','verification.preflight_blocked']);
+const labels = {'run.closed':'协作收口','title.changed':'更新任务标题','run.created':'建立协作','task.assigned':'下发任务','task.claimed':'确认接单','artifact.submitted':'保存成果版本','review.requested':'提交成果并请求 review','review.started':'接收并开始 review','review.accepted':'验收通过','review.changes_requested':'退回修复','verification.started':'开始验证','verification.completed':'保存验证证据','verification.cancelled':'验证已停止','approval.requested':'请求你的授权','approval.approved':'授权已批准','approval.denied':'拒绝操作','session.exited':'执行会话退出','session.failed':'执行端启动失败','adapter.error':'原生连接错误','adapter.retry':'执行端正在续接','integration.started':'集成成果','integration.blocked':'集成需处理','run.completed':'完成集成与验证','run.cancelled':'停止任务','run.paused':'暂停任务','leader.resumed':'接续协调会话','task.retry_requested':'重新分派','task.contract_changed':'更新任务约定','worker.operation_rejected':'操作被拒绝','workspace.baseline_captured':'保存任务输入','workspace.baseline_fallback':'使用独立文件副本','workspace.cleanup':'清理临时工作区','project.permissions_changed':'更新项目权限','verification.preflight_completed':'完成前置检查','verification.preflight_blocked':'前置检查需处理'};
+const keyEvents = new Set(['run.closed','task.assigned','task.claimed','review.requested','review.started','review.accepted','review.changes_requested','session.failed','adapter.error','adapter.retry','approval.requested','approval.approved','approval.denied','integration.started','integration.blocked','run.completed','run.cancelled','run.paused','leader.resumed','task.retry_requested','task.contract_changed','worker.operation_rejected','project.permissions_changed','verification.preflight_blocked']);
 const short = (s = '', limit = 70) => { const line = s.split(/\r?\n/)[0]; return line.length > limit ? line.slice(0, limit) + '…' : line; };
 function el(tag, text, cls) { const node = document.createElement(tag); if(text !== undefined) node.textContent = text; if(cls) node.className = cls; return node; }
 function detail(title, text) { const d=el('details');d.append(el('summary',title),el('pre',text));return d; }
@@ -112,6 +112,7 @@ function showPage(next){
   else{url.searchParams.set('view',page);if(runId)url.searchParams.set('run',runId);}
   syncFilterParam(url);syncTaskParam(url);history.replaceState(null,'',url);
   $('home-content').hidden=page!=='home';
+  if (currentRun) renderAttention(currentRun);
   const globalPage=['agents','system','preferences'].includes(page);
   $('run-content').hidden=isGlobal()||page==='home'||(!currentRun&&!globalPage);
   $('empty').hidden=page==='home'||page==='storage'||!!currentRun||globalPage;
@@ -239,17 +240,21 @@ function setFilter(next) {
 }
 function renderRunList(runs) {
   runListCache = runs;
-  const items = runs.map(run => currentRun?.id === run.id && currentRun.revision >= run.revision ? currentRun : run);
+  const items = runs.map(run => currentRun?.id === run.id && currentRun.revision > run.revision ? currentRun : run);
   const now = Date.now();
   for (const option of $('run-filter').options) {
     const text = filterLabels[option.value];if (option.textContent !== text) option.textContent = text;
   }
   $('run-filter').value = runFilter;
-  $('run-filter-scope').textContent = `共 ${runListTotal} 项协作`;
   $('more-runs').hidden = !runListCursor;
   $('home-more-runs').hidden = !runListCursor;
   $('run-list').replaceChildren();
   const visible = filterRuns(items, runFilter, now);
+  const total = `共 ${runListTotal} 项协作`;
+  const scope = runFilter === 'all' ? total
+    : total + (runListCursor ? ` · 已显示 ${visible.length} 项` : ` · 匹配 ${visible.length} 项`);
+  $('run-filter-scope').textContent = scope;
+  $('home-total').textContent = scope;
   renderHome(visible, now);
   if (!runListTotal) $('run-list').append(el('li', '还没有协作任务', 'co-run-empty'));
   else if (!visible.length) $('run-list').append(el('li', `“${filterLabels[runFilter]}”分类下没有任务`, 'co-run-empty'));
@@ -263,20 +268,25 @@ function renderRunList(runs) {
     if (run.id === runId) link.setAttribute('aria-current', 'page');
     link.append(el('span', displayTitle(run), 'co-run-title'));
     const meta = el('span', undefined, 'co-run-meta');
-    meta.append(el('span', states[runDisplayState(run, now)] || run.status), el('span', agent(run.leader)));
+    meta.append(el('span', reviewLabel(run)), el('span', agent(run.leader)));
     const progress = taskActivityCounts([run], now);
     if (progress.total) link.append(el('span', taskCountText(progress), 'co-run-task-counts'));
     link.append(meta); const guide = attentionGuide(run, now); if (guide) link.append(el('span', guide.title + ' · ' + (guide.owner === 'user' ? '由你决定' : agent(run.leader) + ' 处理'), 'co-run-reason')); item.append(link); $('run-list').append(item);
   }
 }
+function reviewLabel(run) {
+  if (run.closure) return run.closure.kind === 'external' ? '已另行交付' : '已被替代';
+  if (run.review_followup && !attentionGuide(run)) return '等待接手';
+  return states[runDisplayState(run)] || run.status;
+}
 function renderHome(runs, now) {
-  $('home-total').textContent = `共 ${runListTotal} 项协作`;
   $('home-runs').replaceChildren();
   for (const run of runs) {
     const card=el('a',undefined,'co-home-run');
     card.href='/?'+new URLSearchParams({run:run.id,view:'handoff',...(runFilter==='all'?{}:{filter:runFilter})});
     const top=el('div',undefined,'co-home-run-top');
-    top.append(el('h2',displayTitle(run)),el('span',states[runDisplayState(run,now)]||run.status,'co-status co-neutral'));
+    top.append(el('h2',displayTitle(run)),el('span', reviewLabel(run), 'co-status co-neutral'));
+    top.lastElementChild.dataset.state = runDisplayState(run, now);
     card.append(top,el('p',`${run.workspace.split('/').filter(Boolean).at(-1)} · Leader ${agent(run.leader)} · ${run.tasks.length} 个子任务`,'co-quiet'));
     const meta=el('div',undefined,'co-home-run-meta'),time=el('time',new Date(run.created_at).toLocaleString('zh-CN',{hour12:false}));time.dateTime=run.created_at;
     meta.append(el('span','ID · '+run.id),time);card.append(meta);$('home-runs').append(card);
@@ -313,7 +323,7 @@ async function loadRunList(more = false) {
     // Older busy services retain their running workers; don't present their
     // limited page size as a total while waiting for the service update.
     if (!data.runs_page) throw Error('协作列表更新等待执行中的任务结束，请稍后刷新。');
-    const totalChanged = runListTotal !== data.runs_page.total;
+    const totalChanged = runListTotal !== data.runs_page.total || !!runListCursor !== !!cursor;
     runListTotal = data.runs_page.total;runListCursor = cursor;
     const merged = more ? [...runListCache, ...collected] : collected;
     const unique = [...new Map(merged.map(run => [run.id, run])).values()];
@@ -323,10 +333,10 @@ async function loadRunList(more = false) {
   } finally { runListLoading = false;if(filter!==runFilter)loadRunList().catch(fail);$('more-runs').disabled = false;$('home-more-runs').disabled = false; }
 }
 function taskCountText(counts) {
-  return [['developing','开发中'],['review','待/验收中'],['queued','待执行'],['accepted','已验收'],['attention','需处理'],['paused','暂停'],['other','其他']]
+  return [['developing','开发中'],['review','待验收或验收中'],['queued','待执行'],['accepted','已验收'],['attention','需处理'],['paused','暂停'],['other','其他']]
     .filter(([key]) => counts[key]).map(([key, label]) => `${label} ${counts[key]}`).join(' · ') || '暂无';
 }
-function message(event,run){const p=event.payload,t=run.tasks.find(t=>t.id===p.task_id);switch(event.type){case'title.changed':return '标题已更新为「'+p.title+'」。';case'workspace.baseline_captured':return '已保存本轮任务的输入版本，后续实现和验收以该版本为起点。';case'workspace.baseline_fallback':return '已改用独立文件副本继续协作；具体原因可展开原始事件查看。';case'project.permissions_changed':return p.full_access?'你已开启本项目的完全访问，后续命令使用当前用户权限。':'你已关闭本项目的完全访问，后续受控命令按受控策略执行；原生开发会话已请求停止，实际退出另行核对。';case'verification.preflight_completed':return p.code===0?'前置检查执行通过，已保存本次记录。':'前置检查执行结束，但未通过；后续验收仍需满足约定的检查。';case'verification.preflight_blocked':return '前置检查未能完成，需要查看具体原因；该记录不代表验证通过。';case'worker.operation_rejected':{const reasons={summary_validation:'提交说明不符合长度或格式要求',stale_file:'文件已变化，请重新读取后编辑',write_scope:'超出了约定的文件范围',verification_pending:'验证尚未结束',assignment_state:'当前任务状态不允许此操作',invalid_operation:'请求参数不符合操作约定'};return `Coact 拒绝了${p.operation==='submit'?'提交':'写入'}：${reasons[p.reason_category]||'请求未通过检查'}。`;}case'adapter.retry':return p.kind==='output_limit_retry'?'原生客户端触发输出长度限制，正在续接生成。这不代表已有代码交付。':'原生客户端正在重试请求，尚无新交付。';case'task.assigned':return p.objective+(p.criteria?.length?'\n验收：'+p.criteria.join('；'):'');case'task.claimed':return '执行者已通过接单工具确认任务，开始在独立工作副本中处理。';case'review.requested':return p.summary||'子任务已通过独立验收，组合成果已冻结，等待负责人进行最终 review。';case'review.started':return '验收方已确认接收此请求，开始检查当前成果版本。';case'review.accepted':case'review.changes_requested':return p.notes||'验收结论已记录并绑定本次成果。';case'approval.requested':return '此操作需要你的明确授权，未批准前不会执行：\n'+JSON.stringify(p.operation?.command);case'run.completed':return p.integrated?'成果已集成回目标项目，并通过最终验证。\n'+(p.files||[]).join('\n'):'本次任务已交付，详细结果见成果记录。';case'integration.started':return '组合成果验收通过，开始核对目标基线、应用差异并独立复验。';case'session.exited':return '执行会话已退出'+(p.reason?'（'+p.reason+'）':'')+'，是否交付以提交及验收记录为准。';case'approval.approved':return '你已允许此项具体操作，授权仅本次有效。';case'approval.denied':return '你已拒绝此项操作，执行者不能绕过授权继续。';default:return p.reason||p.message||p.meaning||(t?short(t.objective,120):labels[event.type]||event.type);}}
+function message(event,run){const p=event.payload,t=run.tasks.find(t=>t.id===p.task_id);switch(event.type){case 'run.closed':return p.reason+' · '+p.evidence;case'title.changed':return '标题已更新为「'+p.title+'」。';case'workspace.baseline_captured':return '已保存本轮任务的输入版本，后续实现和验收以该版本为起点。';case'workspace.baseline_fallback':return '已改用独立文件副本继续协作；具体原因可展开原始事件查看。';case'project.permissions_changed':return p.full_access?'你已开启本项目的完全访问，后续命令使用当前用户权限。':'你已关闭本项目的完全访问，后续受控命令按受控策略执行；原生开发会话已请求停止，实际退出另行核对。';case'verification.preflight_completed':return p.code===0?'前置检查执行通过，已保存本次记录。':'前置检查执行结束，但未通过；后续验收仍需满足约定的检查。';case'verification.preflight_blocked':return '前置检查未能完成，需要查看具体原因；该记录不代表验证通过。';case'worker.operation_rejected':{const reasons={summary_validation:'提交说明不符合长度或格式要求',stale_file:'文件已变化，请重新读取后编辑',write_scope:'超出了约定的文件范围',verification_pending:'验证尚未结束',assignment_state:'当前任务状态不允许此操作',invalid_operation:'请求参数不符合操作约定'};return `Coact 拒绝了${p.operation==='submit'?'提交':'写入'}：${reasons[p.reason_category]||'请求未通过检查'}。`;}case'adapter.retry':return p.kind==='output_limit_retry'?'原生客户端触发输出长度限制，正在续接生成。这不代表已有代码交付。':'原生客户端正在重试请求，尚无新交付。';case'task.assigned':return p.objective+(p.criteria?.length?'\n验收：'+p.criteria.join('；'):'');case'task.claimed':return '执行者已通过接单工具确认任务，开始在独立工作副本中处理。';case'review.requested':return p.summary||'子任务已通过独立验收，组合成果已冻结，等待负责人进行最终 review。';case'review.started':return '验收方已确认接收此请求，开始检查当前成果版本。';case'review.accepted':case'review.changes_requested':return p.notes||'验收结论已记录并绑定本次成果。';case'approval.requested':return '此操作需要你的明确授权，未批准前不会执行：\n'+JSON.stringify(p.operation?.command);case'run.completed':return p.integrated?'成果已集成回目标项目，并通过最终验证。\n'+(p.files||[]).join('\n'):'本次任务已交付，详细结果见成果记录。';case'integration.started':return '组合成果验收通过，开始核对目标基线、应用差异并独立复验。';case'session.exited':return '执行会话已退出'+(p.reason?'（'+p.reason+'）':'')+'，是否交付以提交及验收记录为准。';case'approval.approved':return '你已允许此项具体操作，授权仅本次有效。';case'approval.denied':return '你已拒绝此项操作，执行者不能绕过授权继续。';default:return p.reason||p.message||p.meaning||(t?short(t.objective,120):labels[event.type]||event.type);}}
 function stageSummary(stage, run) {
   const event = stage.event, p = event.payload || {};
   const clip = (text, limit = 116) => { const value = String(text || '').replace(/\s+/g, ' ').trim(); return value.length > limit ? value.slice(0, limit) + '…' : value; };
@@ -344,7 +354,7 @@ function stageSummary(stage, run) {
     case 'review': return event.type === 'review.accepted' ? '已完成独立验收，结论通过。验证证据与评审意见已保存。'
       : event.type === 'review.started' ? '已接收 review 请求，正在检查实际成果并独立验证。' : '组合成果已就绪，等待负责人进行整体验收。';
     case 'approval': return '有一项操作需要你明确授权，批准前不会执行。';
-    case 'delivery': return event.type === 'run.completed'
+    case 'delivery': return event.type === 'run.closed' ? clip(p.reason) : event.type === 'run.completed'
       ? (p.integrated ? `交付完成，已集成 ${(p.files || []).length} 个文件。` : '交付结果已保存。')
       : event.type === 'run.paused' ? '协作已暂停，已有成果和交接记录保留。' : '停止指令已记录，实际进程状态见运行记录。';
     default: return clip(message(event, run));
@@ -449,7 +459,7 @@ function renderTimeline(run) {
 }
 
 function sourceView(){showPage('live');$('results').scrollIntoView({behavior:'smooth',block:'start'});}
-function renderSide(run){const cleanupHooks={api,send,refresh:()=>refresh(true)};const cleanupBox=()=>{const node=el('div',undefined,'co-cleanup');const task=selectedTask(run);renderCleanup(node,run,{...cleanupHooks,taskId:task?.id||null,compact:!!task});return node;};if(run.status==='cancelled'){const box=$('next-action');box.replaceChildren(el('h3','协作已结束','co-side-heading'),el('p','此协作已停止后续执行，子任务结束前的状态作为历史保留。'),button('查看成果与历史验收',sourceView,true),detail('查看成果位置',run.summary?.delivery||run.workspace),cleanupBox());return;}if(attentionGuide(run)){const side=$('next-action');side.replaceChildren(el('h3','先处理当前阻塞','co-side-heading'),el('p','原因、负责方和下一步已列在页面上方。'),button('查看处理指引',()=>{$('attention-guide').scrollIntoView({behavior:'smooth',block:'start'});},true),detail('查看成果位置',run.summary?.delivery||run.workspace),cleanupBox());return;}const box=$('next-action');box.replaceChildren();const done=run.status==='completed';box.append(el('h3',done?'本次协作已完成':`下一步由 ${agent(run.summary?.responsible||run.leader)} 处理`,'co-side-heading'));const task=selectedTask(run)||run.tasks.find(t=>['review_requested','reviewing','running','failed'].includes(t.state))||run.tasks[0];const overall=!handoffTaskId&&['review_requested','reviewing'].includes(run.status);const reviewState=overall?run.status:task?.state;const artifact=overall?run.artifact:task?.artifacts.at(-1);const field=(title,value)=>{const d=el('dl',undefined,'co-kv');d.append(el('dt',title),el('dd',value));box.append(d);};field('本轮交接',artifact?`成果 v${artifact.version} · ${states[reviewState]||reviewState}`:states[reviewState]||'等待执行');field('投递与回执',done?(run.result?.integrated?'实现、review 与最终集成均已保存记录。':'实现、review 与补丁交付均已保存记录；Coact 未自动合入原项目，外部手动合入状态未记录。'):reviewState==='review_requested'?`请求已保存并排队；${agent(run.leader)} 尚未确认接收。`:reviewState==='reviewing'?'验收方已经确认接收，正在独立验证。':'以左侧真实事件与进程记录为准。');const actions=el('div',undefined,'co-actions');actions.append(button(done?'查看成果与验收':'查看待处理成果',sourceView,true),button('从下发任务重新看',()=>{showPage('handoff');const first=$('timeline').querySelector('.co-chat-step, .co-trace-entry');first?.scrollIntoView({behavior:'smooth',block:'start'});first?.classList.add('is-highlighted');}));box.append(actions);const receipt=el('div',undefined,'co-receipt');receipt.append(el('h3','运行与交付'),el('p',run.summary?.delivery_note||run.summary?.phase||states[run.status]),el('p',run.monitoring?.note||'事件自动跟进；长任务不设执行时限。','co-quiet'),detail('查看成果位置',run.summary?.delivery||run.workspace));box.append(receipt);const controls=el('div',undefined,'co-actions');for(const [action,text]of[['pause','暂停'],['resume','继续'],['cancel','停止任务']]){const b=button(text,async()=>{if(action==='cancel'&&!confirm('停止后续执行并保留已有成果？已发生的操作不会自动撤销。'))return;await send('/api/control',{run_id:run.id,action});});b.disabled=['completed','cancelled','failed'].includes(run.status);if(action==='cancel')b.classList.add('co-danger');controls.append(b);}if(!['completed','cancelled','failed'].includes(run.status))box.append(controls);if(run.last_error)box.append(el('p',run.last_error,'co-error-bar'));if(task?.state==='review_requested'){const help=detail('在原聊天继续验收',`使用 Coact 继续本项目最近任务。检查实际源码、独立验证并保存验收结论。`);box.append(help);}box.append(cleanupBox(),el('p','执行者提交不等于验收通过；风险操作仍由你单独授权。','co-note'));}
+function renderSide(run){const cleanupHooks={api,send,refresh:()=>refresh(true)};const cleanupBox=()=>{const node=el('div',undefined,'co-cleanup');const task=selectedTask(run);renderCleanup(node,run,{...cleanupHooks,taskId:task?.id||null,compact:!!task});return node;};if(run.status==='cancelled'){const box=$('next-action');box.replaceChildren(el('h3',run.closure ? reviewLabel(run) : '协作已结束','co-side-heading'),el('p','此协作已停止后续执行，子任务结束前的状态作为历史保留。'),button('查看成果与历史验收',sourceView,true),detail('查看成果位置',run.summary?.delivery||run.workspace),cleanupBox());return;}if(attentionGuide(run)){const side=$('next-action');side.replaceChildren(el('h3','先处理当前阻塞','co-side-heading'),el('p','原因、负责方和下一步已列在页面上方。'),button('查看处理指引',()=>{$('attention-guide').scrollIntoView({behavior:'smooth',block:'start'});},true),detail('查看成果位置',run.summary?.delivery||run.workspace),cleanupBox());return;}const box=$('next-action');box.replaceChildren();const done=run.status==='completed';box.append(el('h3',done?'本次协作已完成':`下一步由 ${agent(run.summary?.responsible||run.leader)} 处理`,'co-side-heading'));const task=selectedTask(run)||run.tasks.find(t=>['review_requested','reviewing','running','failed'].includes(t.state))||run.tasks[0];const overall=!handoffTaskId&&['review_requested','reviewing'].includes(run.status);const reviewState=overall?run.status:task?.state;const artifact=overall?run.artifact:task?.artifacts.at(-1);const field=(title,value)=>{const d=el('dl',undefined,'co-kv');d.append(el('dt',title),el('dd',value));box.append(d);};field('本轮交接',artifact?`成果 v${artifact.version} · ${states[reviewState]||reviewState}`:states[reviewState]||'等待执行');field('投递与回执',done?(run.result?.integrated?'实现、review 与最终集成均已保存记录。':'实现、review 与补丁交付均已保存记录；Coact 未自动合入原项目，外部手动合入状态未记录。'):reviewState==='review_requested'?`请求已保存并排队；${agent(run.leader)} 尚未确认接收。`:reviewState==='reviewing'?'验收方已确认接收，尚未记录最终结论。':'以左侧真实事件与进程记录为准。');const actions=el('div',undefined,'co-actions');actions.append(button(done?'查看成果与验收':'查看待处理成果',sourceView,true),button('从下发任务重新看',()=>{showPage('handoff');const first=$('timeline').querySelector('.co-chat-step, .co-trace-entry');first?.scrollIntoView({behavior:'smooth',block:'start'});first?.classList.add('is-highlighted');}));box.append(actions);const receipt=el('div',undefined,'co-receipt');receipt.append(el('h3','运行与交付'),el('p',run.summary?.delivery_note||run.summary?.phase||states[run.status]),el('p',run.monitoring?.note||'事件自动跟进；长任务不设执行时限。','co-quiet'),detail('查看成果位置',run.summary?.delivery||run.workspace));box.append(receipt);const controls=el('div',undefined,'co-actions');for(const [action,text]of[['pause','暂停'],['resume','继续'],['cancel','停止任务']]){const b=button(text,async()=>{if(action==='cancel'&&!confirm('停止后续执行并保留已有成果？已发生的操作不会自动撤销。'))return;await send('/api/control',{run_id:run.id,action});});b.disabled=['completed','cancelled','failed'].includes(run.status);if(action==='cancel')b.classList.add('co-danger');controls.append(b);}if(!['completed','cancelled','failed'].includes(run.status))box.append(controls);if(run.last_error)box.append(el('p',run.last_error,'co-error-bar'));if(task?.state==='review_requested'){const help=detail('在原聊天继续验收',`使用 Coact 继续本项目最近任务。检查实际源码、独立验证并保存验收结论。`);box.append(help);}box.append(cleanupBox(),el('p','执行者提交不等于验收通过；风险操作仍由你单独授权。','co-note'));}
 function renderTasks(run) {
   $('tasks').replaceChildren();
   for (const [i, t] of run.tasks.entries()) {
@@ -637,7 +647,7 @@ async function refresh(force=false) {
       if (scope !== handoffTaskId + ':' + showAllRecords) return;
       const known = new Set(eventCache.map(e => e.seq));
       eventCache.push(...historyPage.events.filter(e => !known.has(e.seq)));eventCursor = historyPage.next_cursor;
-      const next = scope + ':' + cachedDetail?.etag + ':' + run.revision + ':' + run.permissions?.revision + ':' + run.status + ':' + (eventCache.at(-1)?.seq || 0) + ':' + run.approvals.map(a => a.id + a.status + a.used + approvalCurrent(a)).join();
+      const next = scope + ':' + !!run.review_followup + ':' + cachedDetail?.etag + ':' + run.revision + ':' + run.permissions?.revision + ':' + run.status + ':' + (eventCache.at(-1)?.seq || 0) + ':' + run.approvals.map(a => a.id + a.status + a.used + approvalCurrent(a)).join();
       if (force || next !== signature) {
         if (!force && readingDetails()) runUpdatePending = true;
         else {
@@ -681,7 +691,80 @@ async function loadUsage(run, force = false) {
 
 
 let attentionSignature = '';
+function renderFollowup(run) {
+  const root = $('review-followup');
+  root.hidden = !['live','handoff'].includes(page) || !!attentionGuide(run) || !(run.review_followup || run.can_close_review || run.closure);
+  if (root.hidden) return;
+  const key = JSON.stringify([run.id,run.revision,run.review_followup,run.can_close_review]);
+  if (root.dataset.key === key) return;
+  root.dataset.key = key;
+  root.replaceChildren();
+  const record = run.closure;
+  if (record) {
+    root.append(el('strong', reviewLabel(run) + ' · ' + new Date(record.at).toLocaleString('zh-CN')),
+      el('p',record.reason), el('p',record.evidence,'co-quiet'));
+    if (record.successor) {
+      const link = el('a','查看替代协作');
+      link.href = '/?' + new URLSearchParams({run:record.successor,view:'handoff'});
+      root.append(link);
+    }
+    root.append(detail('收口时的状态和成果摘要', JSON.stringify(record,null,2)));
+    return;
+  }
+  const pending = run.review_followup;
+  if (pending) {
+    const at = new Date(pending.since).toLocaleString('zh-CN');
+    const scope = pending.task_id === '$run' ? '整体验收' : pending.count + ' 项子任务验收';
+    root.append(el('strong','等待接手 · ' + scope),
+      el('p','最早一项自 ' + at + ' 起未记录新的验收进展。请先向 ' + agent(run.leader) + ' 核实，原聊天可能仍在工作。'));
+    const prompt = '请使用 Coact 核对协作 ' + run.id + '（项目 ' + run.workspace + '）的待验收项。检查实际进程、报告和主仓交付证据。若仍需验收，请由原 Leader 继续；跨会话接手先确认。不要重跑开发或自动合入旧成果。';
+    const copy = el('button','复制跟进请求','co-button');
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(prompt); feedback('已复制，请粘贴到负责项目的聊天。'); }
+      catch { window.prompt('复制跟进请求',prompt); }
+    };
+    root.append(copy);
+  }
+  if (!run.can_close_review) return;
+  const details = el('details');
+  details.append(el('summary','已有其他交付？记录证据并结束此协作'));
+  const form = el('form');
+  const add = (title, node, max) => {
+    const label = el('label',title);
+    node.required = true;
+    if (max) node.maxLength = max;
+    label.append(node); form.append(label); return label;
+  };
+  const kind = el('select');
+  kind.append(new Option('已另行交付','external'),new Option('已被替代','superseded'));
+  add('结束方式',kind);
+  const successor = el('input');
+  const target = add('同项目已完成的替代协作 ID',successor,80);
+  kind.onchange = () => { target.hidden = successor.disabled = kind.value !== 'superseded'; };
+  kind.onchange();
+  const reason = el('textarea'), evidence = el('textarea');
+  add('收口原因',reason,2000);
+  add('交付位置与核对证据（提交、文件或验证记录）',evidence,3000);
+  const submit = el('button','确认收口','co-button');
+  submit.type = 'submit';
+  const error = el('p','','co-verification-warning');
+  error.setAttribute('role','alert');
+  form.append(el('p','结束整项协作，保留原验收和工作区。不会合入代码或标记验收通过。','co-quiet'),submit,error);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled || !confirm('确认将「' + displayTitle(run) + '」标记为“' + kind.selectedOptions[0].text + '”？结束后不能继续原协作。')) return;
+    submit.disabled = true;
+    try {
+      await send('/api/close-review',{run_id:run.id,expected_revision:run.revision,confirmed:true,
+        kind:kind.value,reason:reason.value,evidence:evidence.value,successor:successor.value.trim()});
+      runListUpdatedAt = 0;
+      await refresh(true);
+    } catch (e) { error.textContent = e.message; submit.disabled = false; }
+  };
+  details.append(form); root.append(details);
+}
 function renderAttention(run) {
+  renderFollowup(run);
   const guide = attentionGuide(run), root = $('attention-guide');
   const signature = JSON.stringify([run.id, guide]);
   if (signature === attentionSignature) return;

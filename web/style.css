@@ -548,3 +548,12 @@
 }
 #preferences details details{margin-top:12px}
 #preferences pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+
+/* Review handoff and evidence, kept separate from approval actions. */
+#coact-design .co-review-followup{margin-bottom:18px;background:white;border:1px solid var(--co-line);border-radius:14px;padding:16px 18px;overflow-wrap:anywhere}
+#coact-design .co-review-followup p{margin:7px 0;white-space:pre-wrap}
+#coact-design .co-review-followup summary,#coact-design .co-review-followup a{color:var(--co-blue);font-size:14px}
+#coact-design .co-review-followup details:not(:first-child){margin-top:12px}
+#coact-design .co-review-followup form{display:grid;gap:10px;justify-items:start;margin-top:14px}
+#coact-design .co-review-followup label{display:grid;gap:4px;width:min(100%,660px);font-size:14px}
+#coact-design .co-review-followup :is(input,textarea){box-sizing:border-box;width:100%;min-width:0;border:1px solid var(--co-line);border-radius:8px;padding:8px;font:inherit;resize:vertical}

@@ -161,6 +161,7 @@ function verificationAction(target, report) {
 // state cannot be confirmed; every other todo is mode independent.
 export function pendingActions(engine, run, who, input = {}) {
   if (terminal.has(run.status)) return [{ action: 'finished', status: run.status,
+    ...(run.closure && {closure: {kind:run.closure.kind}}),
     result: run.result ? { integrated: run.result.integrated, delivery: run.result.delivery } : null,
     details: { section: 'result' } }];
   if (run.leader !== who.agent || run.leader_session !== who.session)

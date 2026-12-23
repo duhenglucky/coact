@@ -68,10 +68,10 @@ test('未知整体状态即使带待验收子任务也归 attention（回归）'
 });
 
 test('filterRuns 接受四类与 all；未知筛选回退 all', () => {
-  assert.deepEqual(RUN_FILTERS, ['all', 'active', 'review', 'attention', 'done']);
+  assert.deepEqual(RUN_FILTERS, ['all', 'active', 'review', 'stale', 'attention', 'done']);
   const runs = [makeRun({ id: 'a', status: 'active' }), makeRun({ id: 'b', status: 'review_requested' }),
     makeRun({ id: 'c', status: 'attention' }), makeRun({ id: 'd', status: 'completed' })];
-  assert.deepEqual(filterRuns(runs, 'active', NOW).map(r => r.id), ['a']);
+  assert.deepEqual(filterRuns(runs, 'active', NOW).map(r => r.id), ['a', 'b']);
   assert.deepEqual(filterRuns(runs, 'review', NOW).map(r => r.id), ['b']);
   assert.deepEqual(filterRuns(runs, 'attention', NOW).map(r => r.id), ['c']);
   assert.deepEqual(filterRuns(runs, 'done', NOW).map(r => r.id), ['d']);
@@ -134,20 +134,21 @@ test('已结束协作中的未收口任务只显示历史状态，不改写验�
 test('整项协作计数与状态标签一致：两个验收子任务计为一项待验收协作', () => {
   const run = makeRun({ tasks: [{ state: 'reviewing' }, { state: 'reviewing' }] });
   assert.equal(filterRuns([run], 'review', NOW).length, 1);
-  assert.equal(filterRuns([run], 'active', NOW).length, 0);
+  assert.equal(filterRuns([run], 'active', NOW).length, 1);
   assert.equal(runDisplayState(run, NOW), 'reviewing');
   assert.equal(runDisplayState(makeRun({ tasks: [{ state: 'review_requested' }] }), NOW), 'review_requested');
   assert.equal(runDisplayState({ ...run, status: 'cancelled' }, NOW), 'cancelled');
   assert.equal(runDisplayState({ ...run, status: 'attention' }, NOW), 'attention');
 });
 
-test('mixed review/development runs expose all four subtasks while preserving exclusive run filters', () => {
+test('mixed review/development runs match both filters without duplicating a run', () => {
   const runs = [makeRun({ id: 'dev', tasks: [{ state: 'running' }, { state: 'running' }] }),
     makeRun({ id: 'mixed', tasks: [{ state: 'running' }, { state: 'review_requested' }] }),
     makeRun({ id: 'old', status: 'cancelled', tasks: [{ state: 'reviewing' }, { state: 'running' }] })];
   const before = structuredClone(runs), counts = taskActivityCounts(runs, NOW);
   assert.equal(counts.total, 4);assert.equal(counts.developing, 3);assert.equal(counts.review, 1);
-  assert.equal(filterRuns(runs, 'active', NOW).length, 1);assert.equal(filterRuns(runs, 'review', NOW).length, 1);
+  assert.deepEqual(filterRuns(runs, 'active', NOW).map(r => r.id), ['dev', 'mixed']);
+  assert.deepEqual(filterRuns(runs, 'review', NOW).map(r => r.id), ['mixed']);
   assert.deepEqual(runs, before);
 });
 
@@ -155,4 +156,30 @@ test('paused tasks and tasks waiting for approval are not counted as developing'
   const counts = taskActivityCounts([makeRun({ status: 'paused', tasks: [{ state: 'running' }, { state: 'accepted' }] }),
     makeRun({ tasks: [{ id: 't', state: 'running' }], approvals: [approval({ task_id: 't' })] })], NOW);
   assert.equal(counts.developing, 0);assert.equal(counts.paused, 1);assert.equal(counts.accepted, 1);assert.equal(counts.attention, 1);
+});
+
+test('进行中包含子任务与整体验收，保留准确标签，排除历史状态', () => {
+  for (const state of ['review_requested', 'reviewing']) {
+    const runs = [makeRun({status:state}), makeRun({tasks:[{state}]})];
+    for (const run of runs) {
+      assert.equal(runDisplayState(run, NOW), state);
+      for (const filter of ['active','review']) assert.deepEqual(filterRuns([run], filter, NOW), [run]);
+      for (const status of ['completed','cancelled','paused','failed','unknown'])
+        assert.deepEqual(filterRuns([{...run, status}], 'active', NOW), []);
+    }
+  }
+});
+
+test('需处理协作仅在另有未阻塞的开发任务时也匹配进行中', () => {
+  const worker = {id:'w',state:'running'};
+  const blocked = {id:'b',state:'launching',execution_blocker:'native_requires_project_full_access'};
+  const mixed = makeRun({status:'attention',tasks:[worker, blocked]});
+  assert.equal(classifyRun(mixed, NOW), 'attention');
+  assert.deepEqual(filterRuns([mixed], 'attention', NOW), [mixed]);
+  const other = [
+    makeRun({tasks:[blocked]}),
+    makeRun({tasks:[worker],approvals:[approval({task_id:'w'})]}),
+    ...['paused','completed','cancelled','failed','unknown'].map(status=>makeRun({status,tasks:[worker]}))
+  ];
+  assert.deepEqual(filterRuns([mixed,...other], 'active', NOW), [mixed]);
 });

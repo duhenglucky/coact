@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { same, jsonBody, json } from './http.mjs';
 import { spawn } from 'node:child_process';
 import { Engine } from './engine.mjs';
+import { closeReview } from './closure.mjs';
 import { artifactIndex } from './progressive.mjs';
 import { compactVerification } from './context.mjs';
 import { waitForAction } from './wait.mjs';
@@ -183,8 +184,8 @@ async function handleDetailRequest({ method, path, input, csrf, validator }, rep
     if (id && url.searchParams.get('events') === '0') {
       // The ledger revision covers the persisted contract, artifacts and reports.
       // Compare independent live projections too, but ignore elapsed milliseconds.
-      const {revision,status,approvals,permissions,processes,summary,monitoring,usage} = detail.runs[0];
-      const etag = 'W/"' + hash(JSON.stringify({id,csrf,revision,status,approvals,permissions,processes,summary,monitoring,usage},
+      const {revision,status,approvals,permissions,processes,summary,monitoring,usage,review_followup} = detail.runs[0];
+      const etag = 'W/"' + hash(JSON.stringify({id,csrf,revision,status,approvals,permissions,processes,summary,monitoring,usage,review_followup},
         (key, value) => key === 'age_ms' ? undefined : value)) + '"';
       if (validator === etag) reply(304,null,etag);
       else reply(200,detail,etag);
@@ -258,6 +259,11 @@ async function handleDetailRequest({ method, path, input, csrf, validator }, rep
       if (input.confirmed !== true) { reply(400, { error: 'cleanup requires confirmed:true' }); return; }
       try { reply(200, await engine.cleanupWorkspaces({ run_id: input.run_id, task_id: input.task_id || null, expected_digest: input.expected_digest, confirmed: input.confirmed })); }
       catch (error) { reply(error.code === 'stale_cleanup_preview' ? 409 : 400, { error: error.message }); }
+      return;
+    }
+    if (url.pathname === '/api/close-review') {
+      try { reply(200, closeReview(engine, input)); }
+      catch (error) { reply(409, { error: error.message }); }
       return;
     }
     if (url.pathname === '/api/control' && ['pause', 'resume', 'cancel', 'retry', 'retry_freeze', 'rename'].includes(input.action)) {

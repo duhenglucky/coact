@@ -1,3 +1,4 @@
+import { canCloseReview, reviewFollowup } from './closure.mjs';
 import { advanceRun } from './scheduler.mjs';
 import { cleanTitle, displayTitle } from '../../web/titles.js';
 import { randomUUID } from 'node:crypto';
@@ -371,7 +372,11 @@ export class Engine {
     if (who.role !== 'leader') throw new Error('Host identity required');
     if (input.section && !input.run_id) throw new Error('run_id is required for details');
     const runs = input.run_id ? [this.ledger.read(input.run_id)] : this.ledger.list(input.workspace ? realpathSync(input.workspace) : null, 6, input.run_offset || 0);
-    if (!input.run_id) return runs.slice(0, 5).map(run => ({ id: run.id, revision: run.revision, status: run.status,
+    const nowMs = Date.now();
+    const staleMs = coordinationPolicy(this.root).progress_stale_ms;
+    const followup = run => reviewFollowup(this.ledger.db, run, nowMs, staleMs);
+    if (!input.run_id) return runs.slice(0, 5).map(run => ({
+      review_followup: followup(run), closure: run.closure && {kind:run.closure.kind}, id: run.id, revision: run.revision, status: run.status,
       leader: run.leader, title: displayTitle(run), objective: clipText(run.objective, 200), workspace: clipText(run.workspace, 250),
       tasks_total: run.tasks.length, next_action: nextAction(run, who), events: [],
       runs_page: { offset: input.run_offset || 0, next_offset: runs.length > 5 ? (input.run_offset || 0) + 5 : null },
@@ -384,7 +389,7 @@ export class Engine {
         return { id: run.id, section: input.section, task_id: input.task_id, report_id: input.report_id,
           ...pagedValue(value, input), ...(input.section === 'events' ? { next_event_cursor: value.at(-1)?.seq || input.cursor || 0, events_more: value.length === 200 } : {}) };
       }
-      return compactRun(run, this.ledger, who, input, processState);
+      return compactRun(run, this.ledger, who, input, processState, followup(run));
     });
   }
   // Milliseconds since the last SUBSTANTIVE event. Transport activity, process
@@ -433,6 +438,8 @@ export class Engine {
         needs_check: Date.now() - Date.parse(at) >= policy.progress_stale_ms &&
           publicRun.processes.some(p => p.task_id === task.id && p.state === 'alive') };
     });
+    publicRun.review_followup = reviewFollowup(this.ledger.db, run, Date.now(), policy.progress_stale_ms);
+    publicRun.can_close_review = canCloseReview(run);
     publicRun.monitoring = { execution_time_limit: null, poll_after_ms: policy.host_reconcile_ms, last_progress_at: last?.at || run.created_at,
       needs_check: stale, tasks: taskMonitoring,
       note: stale ? `进程仍在，其任务超过${Math.round(policy.progress_stale_ms / 60000)}分钟没有新的实质性进度记录；请查询确认，不会自动终止。` : null };
@@ -1876,6 +1883,7 @@ export class Engine {
     this.assertNotCleaning(input.run_id, input.task_id || null);
     let run = this.ledger.read(input.run_id);
     if (who.role !== 'leader') throw new Error('Only a host leader can control runs');
+    if (run.closure && input.action !== 'rename') throw new Error('Review already closed. Start a follow-up run.');
     if (['resume', 'transfer'].includes(input.action)) {
       if (input.action === 'resume' && run.leader !== who.agent) throw new Error('Use explicit transfer to change the leader agent');
       const previous = { agent: run.leader, session: run.leader_session };

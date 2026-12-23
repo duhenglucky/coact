@@ -4,7 +4,7 @@ export const HANDOFF_EVENT_TYPES = Object.freeze([
   'task.assigned', 'task.claimed', 'task.retry_requested', 'task.contract_changed',
   'review.requested', 'review.started', 'review.accepted', 'review.changes_requested',
   'approval.requested', 'approval.approved', 'approval.denied', 'leader.resumed',
-  'run.completed', 'run.cancelled', 'run.paused', 'integration.blocked', 'worker.operation_rejected', 'project.permissions_changed', 'verification.preflight_blocked',
+  'run.completed', 'run.closed', 'run.cancelled', 'run.paused', 'integration.blocked', 'worker.operation_rejected', 'project.permissions_changed', 'verification.preflight_blocked',
   'artifact.submitted', 'verification.started', 'verification.completed', 'verification.interrupted', 'integration.started', 'integration.drift', 'coordination.note', 'title.changed'
 ]);
 const interactionTypes = new Set(HANDOFF_EVENT_TYPES);
@@ -41,11 +41,11 @@ export function handoffStages(run, time = Date.now()) {
   if (run.status === 'attention') {
     add('attention', '需要处理', last(event => ['adapter.error', 'session.failed', 'integration.blocked'].includes(event.type)));
   }
-  const finishType = run.status === 'completed' ? 'run.completed'
+  const finishType = run.closure ? 'run.closed' : run.status === 'completed' ? 'run.completed'
     : ['cancelled', 'cancelling'].includes(run.status) ? 'run.cancelled'
       : ['paused', 'pausing'].includes(run.status) ? 'run.paused' : null;
   const finish = finishType && last(event => event.type === finishType);
-  add('delivery', finish?.type === 'run.completed' ? '完成交付' : finish?.type === 'run.paused' ? '已暂停' : '已停止', finish);
+  add('delivery', finish?.type === 'run.closed' ? (finish.payload.kind === 'external' ? '已另行交付' : '已被替代') : finish?.type === 'run.completed' ? '完成交付' : finish?.type === 'run.paused' ? '已暂停' : '已停止', finish);
 
   const stages = [...new Map(candidates.map(stage => [stage.event.seq, stage])).values()]
     .sort((a, b) => a.event.seq - b.event.seq);

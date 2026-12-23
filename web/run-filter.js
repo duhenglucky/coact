@@ -1,8 +1,8 @@
 // 纯函数：为侧栏“当前协作”列表提供状态筛选。
 // 只读取传入的 run 数据，不修改输入，不访问系统或网络；时间一律由调用方传入。
 
-// 侧栏筛选类别；classifyRun 只返回其中的状态类（不含 all）
-export const RUN_FILTERS = ['all', 'active', 'review', 'attention', 'done'];
+// 侧栏筛选类别；classifyRun 只返回其中的状态类（不含 all 和 stale）
+export const RUN_FILTERS = ['all', 'active', 'review', 'stale', 'attention', 'done'];
 
 // 已结束：终态优先，子任务残留状态或历史 review 都不能改变它
 const DONE = new Set(['completed', 'cancelled']);
@@ -47,8 +47,7 @@ export function runDisplayState(run, now = Date.now()) {
   return run?.status;
 }
 
-// Run filters are exclusive. Subtask counts remain independent so a run
-// awaiting review cannot hide siblings that are still being developed.
+// Subtask counts are independent of the primary collaboration label.
 export function taskActivityCounts(runs, now = Date.now()) {
   const counts = { total: 0, developing: 0, review: 0, queued: 0, accepted: 0, attention: 0, paused: 0, other: 0 };
   const categories = { running: 'developing', launching: 'developing', reviewing: 'review', review_requested: 'review',
@@ -61,16 +60,30 @@ export function taskActivityCounts(runs, now = Date.now()) {
       const finished = ['accepted', 'completed', 'cancelled', 'failed'].includes(task.state);
       const approval = (run.approvals || []).some(a => a.task_id === task.id && a.status === 'pending' && !a.used && Date.parse(a.expires_at) > now);
       const category = !finished && ['paused', 'pausing'].includes(run.status) ? 'paused'
-        : !finished && (approval || run.status === 'failed') ? 'attention' : categories[task.state] || 'other';
+        : !finished && (approval || task.execution_blocker || run.status === 'failed') ? 'attention' : categories[task.state] || 'other';
       counts[category]++;
     }
   }
   return counts;
 }
 
+// Keep one primary label for action prompts, but allow overlapping list filters.
+// Both SQLite pagination and the web view must apply this predicate.
+export function matchesRunFilter(run, filter, now = Date.now()) {
+  if (filter === 'all') return true;
+  const primary = classifyRun(run, now);
+  if (filter === 'stale') return primary === 'review' && !!run.review_followup;
+  if (filter === primary) return true;
+  if (filter !== 'active') return false;
+  if (primary === 'review') return true;
+  // A blocked task need not stop another worker in the same collaboration.
+  if (primary !== 'attention' || !['active', 'running', 'attention', 'waiting_user'].includes(run?.status)) return false;
+  return taskActivityCounts([run], now).developing > 0;
+}
+
 export function filterRuns(runs, filter = 'all', now = Date.now()) {
   const list = Array.isArray(runs) ? runs : [];
   // 未知筛选回退 all；返回新数组，保留原顺序与对象引用
   const category = RUN_FILTERS.includes(filter) ? filter : 'all';
-  return category === 'all' ? [...list] : list.filter(run => classifyRun(run, now) === category);
+  return category === 'all' ? [...list] : list.filter(run => matchesRunFilter(run, category, now));
 }

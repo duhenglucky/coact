@@ -50,6 +50,7 @@ export class Ledger extends EventEmitter {
         created_at TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, idem TEXT UNIQUE);
       CREATE TABLE IF NOT EXISTS timeline (seq INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL,
         at TEXT NOT NULL, actor TEXT NOT NULL, recipient TEXT, type TEXT NOT NULL, payload TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS timeline_run_seq ON timeline(run_id,seq);
       CREATE TABLE IF NOT EXISTS capabilities (digest TEXT PRIMARY KEY, run_id TEXT NOT NULL,
         task_id TEXT NOT NULL, attempt TEXT NOT NULL, role TEXT NOT NULL, agent TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, task_id TEXT NOT NULL,

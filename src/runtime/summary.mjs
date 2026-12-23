@@ -104,7 +104,10 @@ export function summarizeRun(run, approvals = [], processes = [], now = Date.now
   let needs_user = false;
   let delivery_note = null;
 
-  if (validApprovals(approvals, now).length > 0) {
+  if (run.closure) {
+    phase = run.closure.kind === 'external' ? '已另行交付' : '已被替代';
+    delivery_note = phase;
+  } else if (validApprovals(approvals, now).length > 0) {
     phase = '等待用户授权';
     responsible = '用户';
     needs_user = true;

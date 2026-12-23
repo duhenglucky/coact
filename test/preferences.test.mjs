@@ -110,8 +110,31 @@ test('paused history cannot starve new work, filtered pages find older tasks',t=
   const list=new RunList(root);t.after(()=>list.db.close());
   assert.equal(list.page().runs.length,20);
   assert.deepEqual(list.page(null,'review').runs.map(r=>r.id),['r0']);
+  assert.deepEqual(list.page(null,'active').runs.map(r=>r.id),['r1000','r0']);
   const page=list.page(null,'attention');
   const next=list.page(page.runs_page.next_cursor,'attention');
   assert.equal(new Set([...page.runs,...next.runs].map(r=>r.id)).size,40);
   assert.throws(()=>list.checkConfigDirectory(join(DATA_ROOT,'first','config')),/重叠/);
+});
+
+test('ongoing list includes task reviews before pagination, preserves cursors and total', t => {
+  const root = join(DATA_ROOT,'mixed-list');
+  const engine = new Engine({dataRoot:root});
+  t.after(() => engine.ledger.close());
+  const insert = engine.ledger.db.prepare('INSERT INTO runs(id,workspace,leader,created_at,revision,payload) VALUES(?,?,?,?,?,?)');
+  for (let i=0;i<50;i++) {
+    const id = 'row'+i, created_at = new Date(i*1000).toISOString();
+    const status = i >= 25 ? 'completed' : 'active';
+    const tasks = [{state:i % 2 ? 'reviewing' : 'review_requested'}];
+    insert.run(id, DATA_ROOT, 'codex', created_at, 1, JSON.stringify({id,created_at,status,tasks}));
+  }
+  const list = new RunList(root);
+  t.after(() => list.db.close());
+  const first = list.page(null,'active');
+  const second = list.page(first.runs_page.next_cursor,'active');
+  assert.equal(first.runs_page.total,50);
+  assert.equal(first.runs.length,20);
+  assert.equal(second.runs.length,5);
+  assert.equal(second.runs_page.next_cursor,null);
+  assert.deepEqual([...first.runs,...second.runs].map(r=>r.id),Array.from({length:25},(_,i)=>'row'+(24-i)));
 });

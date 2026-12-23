@@ -19,7 +19,7 @@ function reviewRef(target) {
   return { request_id: target.request_id, artifact_hash: a?.digest,
     review: r ? { decision: r.decision, notes: clipText(r.notes, 180), notes_more: Buffer.byteLength(r.notes || '') > 180 } : undefined };
 }
-export function compactRun(run, ledger, who, input = {}, processState) {
+export function compactRun(run, ledger, who, input = {}, processState, followup) {
   const processes = [...run.tasks.flatMap(t => [t.worker, t.review_worker, t.command].filter(Boolean).map(p => ({ ...p, task_id: t.id }))),
     ...[run.review_worker, run.command].filter(Boolean).map(p => ({ ...p, task_id: '$run' }))]
     .map(p => ({ task_id: p.task_id, role: p.role || 'verification', pid: p.pid, state: processState(p) }));
@@ -29,7 +29,8 @@ export function compactRun(run, ledger, who, input = {}, processState) {
   const page = ledger.eventIndex(run.id, input.cursor || 0, 5);
   const progress = ledger.progress(run.id);
   const needs_check = live.some(p => Date.now() - Date.parse(ledger.progress(run.id, p.task_id === '$run' ? null : p.task_id)?.at || run.created_at) >= 5 * 60000);
-  const common = { monitoring: { last_progress_at: progress?.at || run.created_at, needs_check }, id: run.id, revision: run.revision, status, next_action: nextAction(run, who),
+  const common = { ...(followup && {review_followup:followup}), ...(run.closure ? { closure: {kind:run.closure.kind, at:run.closure.at, successor:run.closure.successor} } : {}),
+    monitoring: { last_progress_at: progress?.at || run.created_at, needs_check }, id: run.id, revision: run.revision, status, next_action: nextAction(run, who),
     events: page.events, next_cursor: page.next_cursor, events_more: page.more, history_omitted: page.history_omitted,
     execution_time_limit: null, poll_after_ms: 30000, processes: live.slice(0, 6), processes_total: live.length };
   if (input.if_revision === run.revision && !page.events.length) return { ...common, unchanged: true };
@@ -73,7 +74,7 @@ export function contextValue(run, task, section, input, ledger, usage) {
     case 'artifact': return task?.artifacts?.at(-1) || run.artifact || null;
     case 'approvals': return ledger.approvals(run.id).filter(a => !task || a.task_id === task.id);
     case 'messages': return ledger.messages(run.id, task?.id);
-    case 'result': return { delivery: run.delivery, result: run.result || null, integration: run.integration || null };
+    case 'result': return { ...(run.closure ? {closure:run.closure} : {}), delivery: run.delivery, result: run.result || null, integration: run.integration || null };
     case 'usage': return usage();
     case 'metrics': return ledger.efficiency(run.id);
     case 'events': return ledger.events(run.id, input.cursor || 0);
