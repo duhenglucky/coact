@@ -38,6 +38,27 @@ export function usageGroups(rows = []) {
   })) }));
 }
 
+// Keep the number as the accessible label. Missing data has no progress arc.
+function cacheRing(value) {
+  const svg = name => document.createElementNS('http://www.w3.org/2000/svg', name);
+  const ring = svg('svg');
+  ring.setAttribute('viewBox', '0 0 100 100');
+  ring.setAttribute('aria-hidden', 'true');
+  for (const layer of ['track', 'progress']) {
+    if (layer === 'progress' && !value) continue;
+    const circle = svg('circle');
+    circle.setAttribute('cx', '50');
+    circle.setAttribute('cy', '50');
+    circle.setAttribute('r', '43');
+    if (layer === 'progress') {
+      circle.setAttribute('pathLength', '100');
+      circle.setAttribute('stroke-dasharray', String(value * 100) + ' 100');
+    }
+    ring.append(circle);
+  }
+  return ring;
+}
+
 export function renderUsage(container, data, { scope = 'run', onScope, agentName = x => x } = {}) {
   const node = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
   container.replaceChildren();
@@ -57,6 +78,7 @@ export function renderUsage(container, data, { scope = 'run', onScope, agentName
   const hit = cacheHitRate(summary.rows, summary.historical_runs > 0), hitCard = node('article', undefined, 'co-usage-card');
   hitCard.append(node('span', '缓存命中率 · Token'), node('strong', formatCacheHitRate(hit)));
   hitCard.title = '缓存读取 Token ÷ 总输入 Token' + (hit.input !== null ? `（${number(hit.cached)} / ${number(hit.input)}）` : '；输入或缓存数据缺失');
+  if (hit.value !== null) hitCard.append(cacheRing(hit.value));
   cards.append(hitCard);
   for (const field of fields) { const card = node('article', undefined, 'co-usage-card'); card.append(node('span', labels[field]), node('strong', formatted(field, summary.totals[field]))); cards.append(card); }
   container.append(cards);

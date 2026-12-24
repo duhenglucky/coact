@@ -1,5 +1,13 @@
 import { classifyRun } from './run-filter.js';
 
+// One project grant unblocks every waiting native task in the project.
+export function projectAccessRequest(run) {
+  if (!run || ['completed', 'cancelled'].includes(run.status) || run.permissions?.full_access) return null;
+  const tasks = (run.tasks || []).filter(t => t.execution_blocker === 'native_requires_project_full_access');
+  if (!tasks.length) return null;
+  return { task_id: tasks[0].id, count: tasks.length, antigravity: tasks.some(t => t.executor === 'antigravity') };
+}
+
 // Explain existing workflow state. This projection never changes a task,
 // approves an operation or treats a historical review as a completed delivery.
 export function attentionGuide(run, now = Date.now()) {
@@ -11,11 +19,12 @@ export function attentionGuide(run, now = Date.now()) {
   const error = typeof run.last_error === 'string' ? run.last_error : '';
   let title = '需要负责人核查', reason = '当前状态未能自动继续，需要 Leader 查看记录后决定下一步。';
   let owner = 'leader', actions = ['copy', 'reviews'], steps = ['复制下方处理请求，发到负责此项目的 Agent 聊天。', '请 Leader 检查最近错误、执行进程与验收记录，确定恢复或调整方案。'];
-  const nativeBlocked = (run.tasks || []).find(t => t.execution_blocker === 'native_requires_project_full_access');
+  const nativeBlocked = projectAccessRequest(run);
   if (nativeBlocked) {
-    title = '原生执行等待项目授权'; owner = 'user'; actions = [];
-    reason = '此任务由 Agent 使用自己的开发工具执行，首版需要本项目已有的完全访问授权。Coact 不会替你开启。';
-    steps = ['在本页项目权限区查看“完全访问”的实际范围。', '同意时由你开启；不希望授予时请 Leader 改用兼容的受控执行模式。已有会话不会自动切换模式。'];
+    title = '原生执行等待项目授权'; owner = 'user'; actions = ['settings'];
+    reason = (nativeBlocked.antigravity ? 'Antigravity 只支持原生执行。' : '') +
+      `有 ${nativeBlocked.count} 个子任务等待「完全访问」。该权限对整个项目生效，命令可使用你的本机权限访问文件和网络。`;
+    steps = ['核对项目路径，再决定是否打开「完全访问」开关并确认风险。', '开启后，等待授权的任务会自动重新排队，无需重复派发。'];
   } else if (run.freeze_blocked) {
     title = '整体成果冻结受阻';reason = error;actions = ['copy','retry_freeze'];
     steps = ['请负责人核对合并候选的文件范围并排除错误。','确认后仅重新冻结整体成果，保留子任务验收记录。'];
@@ -48,5 +57,5 @@ export function attentionGuide(run, now = Date.now()) {
   if (!pending && !['completed', 'cancelled'].includes(run.status)) actions.push('cancel');
   const notes = typeof review?.notes === 'string' ? review.notes : null;
   const prompt = `请使用 Coact 检查任务 ${run.id}（项目：${run.workspace}）。当前阻塞：${title}。${task ? '涉及子任务：'+task.id+'。' : ''}\n${(notes || error).slice(0, 2400)}\n请先核对实际进程、已有成果和验收意见，说明调整范围后处理；保留项目新改动，不要盲目重跑或覆盖冲突。若已另行交付，请核对后协助结束旧协作，保留原验收记录。`;
-  return { title, reason, owner, owner_agent: run.leader, steps, actions, task_id: task?.id || null, notes, error: error || null, prompt };
+  return { title, reason, owner, owner_agent: run.leader, steps, actions, task_id: nativeBlocked?.task_id || task?.id || null, notes, error: error || null, prompt };
 }

@@ -4,7 +4,7 @@
 
 ## Quickstart
 
-**[三步跑通第一次协作](QUICKSTART.md)** · **[更新与重启](QUICKSTART.md#更新与重启)**
+**[三步跑通第一次协作](QUICKSTART.md)** · **[界面展示](#界面展示)** · **[更新与重启](QUICKSTART.md#更新与重启)**
 
 只想让应用帮你安装时，直接选择对应的接入指南。
 
@@ -32,6 +32,34 @@ cd coact
 - **Antigravity**　运行 `npm run install:antigravity`。看到 `"installed": true` 后重新打开 Antigravity，在目标项目新建聊天，说“使用 Coact”。
 
 第一次建议在空文件夹中发送上表的示例。任务启动后，在 Coact 目录运行 `npm run web` 打开[协作总览](http://127.0.0.1:59595/)，实际地址以命令输出为准。[如何核对交付](QUICKSTART.md#3-查看交付)
+
+## 界面展示
+
+以「给订单列表增加 CSV 导出」为例，Codex 拆出两个并行任务，Claude Code 处理 CSV 编码与转义，Antigravity 接入导出接口并校验权限。两边交付后，Codex 分别验收，再检查合并结果。以下截图均使用模拟数据。
+
+在左侧「当前协作」选择任务，在同一页切换**协同现场、任务详情和项目设置**。右上角的齿轮菜单可打开项目设置或全局设置。
+
+**任务详情**默认展示派单、接单、提交和验收等关键交互。展开某个阶段，就能看到每个子任务的交接记录。
+
+![任务详情中，Codex 分派任务，Claude Code 确认接单，Antigravity 提交成果并请求验收](docs/images/handoff.png)
+
+<details>
+<summary>协同现场 · 查看改动文件与独立验收证据</summary>
+
+左侧列出两个子任务和各自的验收条件。右侧可以逐项核对交付文件、独立验证证据和组合验收结论。
+
+![协同现场展示 CSV 编码和订单接口的交付文件，以及 Codex 的三条验收结论](docs/images/live.png)
+
+</details>
+
+<details>
+<summary>用量统计 · 按 Agent 和模型查看 Token 消耗与缓存命中率</summary>
+
+本例只统计两个执行器上报的用量，未计入发起协作的 Codex 聊天。未上报的费用显示为「未知」。
+
+![用量统计展示 Claude Code 和 Antigravity 的输入、输出与缓存命中率](docs/images/usage.png)
+
+</details>
 
 ## 日常使用
 

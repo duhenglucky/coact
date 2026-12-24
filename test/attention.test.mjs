@@ -25,3 +25,18 @@ test('conflict and rework limits explain what to change; active and terminal run
   assert.match(attentionGuide(run({last_error:'Rework limit reached'}),now).steps.join(' '),/返工安排/);
   for(const status of ['completed','cancelled','active','review_requested'])assert.equal(attentionGuide(run({status}),now),null);
 });
+
+test('project access is a user decision with a settings link even without command approvals', () => {
+  const task = {id:'a', state:'waiting_user', executor:'antigravity', execution_blocker:'native_requires_project_full_access'};
+  const input = run({status:'active', permissions:{full_access:false}, approvals:[], tasks:[{id:'other',state:'failed'}, task, {...task,id:'b'}]});
+  const guide = attentionGuide(input,now);
+  assert.equal(guide.owner,'user');
+  assert.equal(guide.task_id,'a');
+  assert.deepEqual(guide.actions.filter(a=>a==='settings'),['settings']);
+  assert.ok(!guide.actions.includes('retry'));
+  assert.match(guide.reason,/Antigravity.*2 个子任务.*整个项目/);
+  assert.match(guide.steps.join(' '),/自动重新排队/);
+  for (const changed of [{status:'completed'},{status:'cancelled'},{permissions:{full_access:true}}])
+    assert.ok(!attentionGuide({...input,...changed},now)?.actions.includes('settings'));
+  assert.ok(!attentionGuide(run({tasks:[{state:'waiting_user'}]}),now)?.actions.includes('settings'));
+});
