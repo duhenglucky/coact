@@ -1,6 +1,6 @@
 // Host-owned project settings, never worker-supplied read grants. Dependencies
 // are copied, not linked/hard-linked to the user's installation.
-import { readFileSync, writeFileSync, readdirSync, lstatSync, realpathSync, mkdirSync, existsSync,
+import { readFileSync, writeFileSync, readdirSync, lstatSync, readlinkSync, realpathSync, mkdirSync, existsSync,
   copyFileSync, symlinkSync, constants, rmSync } from 'node:fs';
 import { join, dirname, relative, resolve, sep } from 'node:path';
 import { hash, configSnapshotLimits, rawDevelopmentEntry } from './config.mjs';
@@ -238,12 +238,45 @@ export function recordDevelopmentEvidence(result, environment, { allowNewFiles =
     ...(after.reason ? {code:-1,error:'Verification source changed during execution; evidence rejected ('+after.reason+
       (after.changes.length ? '; '+after.changes.slice(0,5).map(change=>change.path).join(', ') : '')+')'} : {}) };
 }
-function cloneTree(source, target, sourceRoot, targetRoot, entries, prefix = '') {
+function dependencyLinkPath(root, destination) {
+  const path = relative(root, destination);
+  if (!inside(root, destination) || path.split(sep).some(p => p === '.git' || p === '.coact' || p.startsWith('.env') || ['.ssh', '.aws', '.gnupg'].includes(p)))
+    throw new Error('Dependency symlink escapes the project or points to protected data');
+  return path;
+}
+
+// pnpm upgrades can leave virtual-store links to removed workspace packages.
+// Check the destination even when realpath cannot resolve its final component.
+function staleStoreLink(source, root) {
+  const target = resolve(dirname(source), readlinkSync(source));
+  const path = dependencyLinkPath(root, target);
+  let current = root;
+  for (const part of path.split(sep)) {
+    current = join(current, part);
+    const stat = lstatSync(current, { throwIfNoEntry:false });
+    if (!stat) return true;
+    if (stat.isSymbolicLink()) dependencyLinkPath(root, realpathSync(current));
+  }
+  return false;
+}
+
+function skippedReceipt(skipped) {
+  return skipped.count ? { skipped_pnpm_links: skipped } : {};
+}
+
+function cloneTree(source, target, sourceRoot, targetRoot, entries, prefix = '', skipped) {
   const stat = lstatSync(source);
   if (stat.isSymbolicLink()) {
-    const linked = realpathSync(source), path = relative(sourceRoot, linked);
-    if (!inside(sourceRoot, linked) || path.split(sep).some(p => p === '.git' || p === '.coact' || p.startsWith('.env') || ['.ssh', '.aws', '.gnupg'].includes(p)))
-      throw new Error('Dependency symlink escapes the project or points to protected data');
+    let linked;
+    try { linked = realpathSync(source); }
+    catch (error) {
+      if (error.code !== 'ENOENT' || !skipped || !/(?:^|\/)node_modules\/\.pnpm\//.test(prefix)
+          || !staleStoreLink(source, sourceRoot)) throw error;
+      skipped.count++;
+      if (skipped.examples.length < 3) skipped.examples.push(prefix);
+      return;
+    }
+    const path = dependencyLinkPath(sourceRoot, linked);
     const to = resolve(targetRoot, path); symlinkSync(relative(dirname(target), to), target);
     entries.push([prefix, 'link', path]); return;
   }
@@ -251,7 +284,7 @@ function cloneTree(source, target, sourceRoot, targetRoot, entries, prefix = '')
     mkdirSync(target, { recursive: true, mode: 0o700 });
     for (const name of readdirSync(source).sort()) {
       if (['.cache', '.vite', '.vite-temp', '.DS_Store'].includes(name)) continue;
-      cloneTree(join(source, name), join(target, name), sourceRoot, targetRoot, entries, prefix + '/' + name);
+      cloneTree(join(source, name), join(target, name), sourceRoot, targetRoot, entries, prefix + '/' + name, skipped);
     }
     return;
   }
@@ -272,12 +305,28 @@ export function prepareNativeDependencies(project, workspace) {
   const contract = dependencyContract(project), input = manifest(workspace), entries = [];
   if (dependencyContract(workspace) !== contract) throw new Error('Native workspace dependency contract differs from the project');
   const modules = ['node_modules', ...Object.keys(input).filter(p => p.endsWith('/package.json')).map(p => join(dirname(p), 'node_modules'))];
-  for (const path of [...new Set(modules)]) if (existsSync(join(project, path))) {
-    const target = join(workspace, path);
-    if (!existsSync(target)) cloneTree(join(project, path), target, project, workspace, entries, path);
+  const skipped = {count:0, examples:[]}, created = [];
+  try {
+    for (const path of new Set(modules)) {
+      const source = join(project,path), target = join(workspace,path);
+      if (lstatSync(target, {throwIfNoEntry:false})) continue;
+      const installed = lstatSync(source, {throwIfNoEntry:false});
+      if (!installed) continue;
+      if (installed.isDirectory()) {
+        // Claim the root exclusively before tracking it for rollback.
+        mkdirSync(target, {mode:0o700});
+        created.push(target);
+      }
+      cloneTree(source, target, project, workspace, entries, path, skipped);
+      if (!installed.isDirectory()) created.push(target);
+    }
+    if (dependencyContract(project) !== contract) throw new Error('Project dependencies changed during native workspace preparation');
+    return { dependency_contract: contract, dependency_hash: hash(JSON.stringify(entries)), ...skippedReceipt(skipped) };
+  } catch (error) {
+    // A retry must not mistake a partially populated directory for a prepared copy.
+    for (const target of created.reverse()) rmSync(target, {recursive:true,force:true});
+    throw error;
   }
-  if (dependencyContract(project) !== contract) throw new Error('Project dependencies changed during native workspace preparation');
-  return { dependency_contract: contract, dependency_hash: hash(JSON.stringify(entries)) };
 }
 
 export function prepareDevelopment({ project, workspace, directory, settings, scope, hostPermissions, gitBase }) {
@@ -345,10 +394,10 @@ export function prepareDevelopment({ project, workspace, directory, settings, sc
   mkdirSync(root, { recursive: true, mode: 0o700 });
   try {
     copySnapshot(workspace, work, sources);
-    const entries = [];
+    const entries = [], skipped = {count:0, examples:[]};
     const modules = copyProjectDependencies ? ['node_modules', ...Object.keys(input).filter(p => p.endsWith('/package.json'))
       .map(p => join(dirname(p), 'node_modules'))].filter(p => existsSync(join(project, p))) : [];
-    for (const path of [...new Set(modules)]) cloneTree(join(project, path), join(work, path), project, work, entries, path);
+    for (const path of [...new Set(modules)]) cloneTree(join(project, path), join(work, path), project, work, entries, path, skipped);
     if(!copyProjectDependencies) mkdirSync(join(work,'node_modules'),{recursive:true});
     // Cache writes stay in the command's temporary directory, never dependencies.
     mkdirSync(join(work, '.coact-tmp'), { recursive: true });
@@ -377,6 +426,7 @@ export function prepareDevelopment({ project, workspace, directory, settings, sc
       source_metadata_hash: metadataSignature(sources, outputs), fixture_paths: fixtures,
       snapshot_limits: limits, recipe_diagnostics: settings.diagnostics || [],
       dependency_contract: contract, dependency_hash: hash(JSON.stringify(entries)), pnpm_version: pkg.version,
+      ...skippedReceipt(skipped),
       dependency_source:copyProjectDependencies ? 'matching-project-copy' : 'frozen-lockfile-offline',
       ...(dependency_setup ? {dependency_setup} : {}),
       pnpm: join(tool, relative(toolRoot, settings.pnpm)), read_only_paths: [tool], outputs,

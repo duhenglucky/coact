@@ -460,6 +460,10 @@ function renderTimeline(run) {
 
 function sourceView(){showPage('live');$('results').scrollIntoView({behavior:'smooth',block:'start'});}
 function renderSide(run){const cleanupHooks={api,send,refresh:()=>refresh(true)};const cleanupBox=()=>{const node=el('div',undefined,'co-cleanup');const task=selectedTask(run);renderCleanup(node,run,{...cleanupHooks,taskId:task?.id||null,compact:!!task});return node;};if(run.status==='cancelled'){const box=$('next-action');box.replaceChildren(el('h3',run.closure ? reviewLabel(run) : '协作已结束','co-side-heading'),el('p','此协作已停止后续执行，子任务结束前的状态作为历史保留。'),button('查看成果与历史验收',sourceView,true),detail('查看成果位置',run.summary?.delivery||run.workspace),cleanupBox());return;}if(attentionGuide(run)){const side=$('next-action');side.replaceChildren(el('h3','先处理当前阻塞','co-side-heading'),el('p','原因、负责方和下一步已列在页面上方。'),button('查看处理指引',()=>{$('attention-guide').scrollIntoView({behavior:'smooth',block:'start'});},true),detail('查看成果位置',run.summary?.delivery||run.workspace),cleanupBox());return;}const box=$('next-action');box.replaceChildren();const done=run.status==='completed';box.append(el('h3',done?'本次协作已完成':`下一步由 ${agent(run.summary?.responsible||run.leader)} 处理`,'co-side-heading'));const task=selectedTask(run)||run.tasks.find(t=>['review_requested','reviewing','running','failed'].includes(t.state))||run.tasks[0];const overall=!handoffTaskId&&['review_requested','reviewing'].includes(run.status);const reviewState=overall?run.status:task?.state;const artifact=overall?run.artifact:task?.artifacts.at(-1);const field=(title,value)=>{const d=el('dl',undefined,'co-kv');d.append(el('dt',title),el('dd',value));box.append(d);};field('本轮交接',artifact?`成果 v${artifact.version} · ${states[reviewState]||reviewState}`:states[reviewState]||'等待执行');field('投递与回执',done?(run.result?.integrated?'实现、review 与最终集成均已保存记录。':'实现、review 与补丁交付均已保存记录；Coact 未自动合入原项目，外部手动合入状态未记录。'):reviewState==='review_requested'?`请求已保存并排队；${agent(run.leader)} 尚未确认接收。`:reviewState==='reviewing'?'验收方已确认接收，尚未记录最终结论。':'以左侧真实事件与进程记录为准。');const actions=el('div',undefined,'co-actions');actions.append(button(done?'查看成果与验收':'查看待处理成果',sourceView,true),button('从下发任务重新看',()=>{showPage('handoff');const first=$('timeline').querySelector('.co-chat-step, .co-trace-entry');first?.scrollIntoView({behavior:'smooth',block:'start'});first?.classList.add('is-highlighted');}));box.append(actions);const receipt=el('div',undefined,'co-receipt');receipt.append(el('h3','运行与交付'),el('p',run.summary?.delivery_note||run.summary?.phase||states[run.status]),el('p',run.monitoring?.note||'事件自动跟进；长任务不设执行时限。','co-quiet'),detail('查看成果位置',run.summary?.delivery||run.workspace));box.append(receipt);const controls=el('div',undefined,'co-actions');for(const [action,text]of[['pause','暂停'],['resume','继续'],['cancel','停止任务']]){const b=button(text,async()=>{if(action==='cancel'&&!confirm('停止后续执行并保留已有成果？已发生的操作不会自动撤销。'))return;await send('/api/control',{run_id:run.id,action});});b.disabled=['completed','cancelled','failed'].includes(run.status);if(action==='cancel')b.classList.add('co-danger');controls.append(b);}if(!['completed','cancelled','failed'].includes(run.status))box.append(controls);if(run.last_error)box.append(el('p',run.last_error,'co-error-bar'));if(task?.state==='review_requested'){const help=detail('在原聊天继续验收',`使用 Coact 继续本项目最近任务。检查实际源码、独立验证并保存验收结论。`);box.append(help);}box.append(cleanupBox(),el('p','执行者提交不等于验收通过；风险操作仍由你单独授权。','co-note'));}
+function skippedLinksDetail(skipped) {
+  return detail(`依赖副本跳过 ${skipped.count} 个失效的 pnpm 链接`,
+    '原项目未改动。如果验证提示缺少模块，请核对依赖安装。下面列出最多 3 个示例。\n' + skipped.examples.join('\n'));
+}
 function renderTasks(run) {
   $('tasks').replaceChildren();
   for (const [i, t] of run.tasks.entries()) {
@@ -471,6 +475,7 @@ function renderTasks(run) {
     card.append(top, el('h3', displayTitle(t)),
       el('p', `${agent(t.executor)} 实现 → ${agent(run.leader)} 验收`, 'co-quiet'));
     card.append(el('p', t.execution_mode === 'native' ? 'Agent 原生工具执行 · Coact 负责交接' : 'Coact 受控工具执行（兼容模式）', 'co-quiet'));
+    if (t.native_environment?.skipped_pnpm_links) card.append(skippedLinksDetail(t.native_environment.skipped_pnpm_links));
     if (t.native_submission && !t.request_id)
       card.append(el('p', '交付已登记，等待原生会话退出及交接检查；尚未请求验收。', 'co-quiet'));
     if (display.previous_state)
@@ -507,7 +512,7 @@ function renderTasks(run) {
 function verificationFileRecords(tasks) {
   const groups = [];
   for (const task of tasks) {
-    const reports = (task.reports || []).filter(report => report.dependency_preparation || report.source_validation &&
+    const reports = (task.reports || []).filter(report => report.verification_environment?.skipped_pnpm_links || report.dependency_preparation || report.source_validation &&
       (report.source_validation.new_files_count || report.source_validation.changes.length || report.source_validation.metadata_changes?.length));
     if (!reports.length) continue;
     const group = el('details', undefined, 'co-results-group co-verification-files');
@@ -519,6 +524,8 @@ function verificationFileRecords(tasks) {
         const outcome=report.executed === false ? '验证未执行' : report.evidence_status === 'rejected' ? '证据拒收' : '源码校验通过';
         entry.append(el('summary', (report.argv || []).join(' ') + ' · ' + outcome),
           el('p', '进程退出码：' + (report.process_exit_code ?? '未执行或无退出码') + ' · 报告：' + report.id, 'co-quiet'));
+        const skipped = report.verification_environment?.skipped_pnpm_links;
+        if (skipped) entry.append(skippedLinksDetail(skipped));
         if(report.dependency_preparation) {
           const setup=report.dependency_preparation;
           entry.append(el('p','依赖来源：交付版本的冻结锁文件 · '+(setup.mode === 'requested-install' ? '按请求准备' : '离线准备')+(setup.status === 'completed' ? '完成' : setup.status === 'rejected' ? '被拒收' : '失败')+' · 准备退出码：'+(setup.process_exit_code ?? '无退出码')));

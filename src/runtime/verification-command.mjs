@@ -78,6 +78,7 @@ export async function runVerificationCommand(input, directory, { fullAccessRunne
       ...(environment.dependency_source ? {dependency_source:environment.dependency_source,dependency_setup:environment.dependency_setup?.status || 'ready'} : {}),
       outputs:environment.outputs,source_mode:environment.source_mode || 'strict',
       ...(environment.snapshot_limits ? {snapshot_limits:environment.snapshot_limits} : {}),
+      ...(environment.skipped_pnpm_links ? {skipped_pnpm_links:environment.skipped_pnpm_links} : {}),
       ...(environment.recipe_diagnostics?.length ? {recipe_diagnostics:environment.recipe_diagnostics} : {}),
       ...(environment.git_baseline ? {git_baseline:environment.git_baseline} : {}),
       ...(environment.policy ? {policy_hash:environment.policy.policy_hash,network_mode:environment.policy.network.mode,

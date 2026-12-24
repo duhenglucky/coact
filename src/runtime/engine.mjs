@@ -1445,6 +1445,9 @@ export class Engine {
       if (mode === NATIVE_EXECUTION && !task.native_environment) {
         task.native_environment = prepareNativeDependencies(run.workspace, task.workspace);
         this.ledger.save(run);
+        const skipped = task.native_environment.skipped_pnpm_links;
+        if (skipped) this.ledger.event(run.id, 'coact', run.leader, 'dependencies.links_skipped',
+          { task_id:task.id, attempt_id:attempt, ...skipped });
       }
       const handle = this.adapters.launch({ agent, workspace: task.workspace, directory, token, dataRoot: this.root, role, effort: run.effort,
         project: run.workspace, execution_mode: mode,

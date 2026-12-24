@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, rmSync, statSync, realpathSync, chmodSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readlinkSync, lstatSync, symlinkSync, rmSync, statSync, realpathSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { developmentSettings, prepareDevelopment, developmentDrift, developmentSourceHash, developmentChanges } from '../src/runtime/development.mjs';
+import { developmentSettings, prepareDevelopment, prepareNativeDependencies, developmentDrift, developmentSourceHash, developmentChanges } from '../src/runtime/development.mjs';
 import { runVerificationCommand } from '../src/runtime/verification-command.mjs';
 import { setProjectPermissions } from '../src/runtime/config.mjs';
 import { copySnapshot, manifest, manifestHash } from '../src/runtime/files.mjs';
@@ -71,6 +71,73 @@ test('dependency and workspace links are copied locally; environment reuse prese
   writeFileSync(join(f.root, 'outside-secret'), 'secret');
   const isolated = await runCommand(env.workspace, [process.execPath, '-e', probe], options);
   assert.equal(isolated.code, 0, isolated.stderr);
+});
+
+test('31 stale pnpm links are omitted from native and verification copies, never from the source', t => {
+  const f = fixture(t);
+  const scope = 'node_modules/.pnpm/node_modules/@example';
+  const installed = join(f.project, scope);
+  mkdirSync(installed, {recursive:true});
+  for (let i = 0; i < 31; i++) symlinkSync('../../../../packages/old-' + i, join(installed,'old-' + i));
+  symlinkSync('../../../../packages/helper',join(installed,'helper'));
+  const nested = 'packages/helper/node_modules/.pnpm/pkg@1/node_modules';
+  mkdirSync(join(f.project,nested), {recursive:true});
+  symlinkSync('../../missing@1/node_modules/missing',join(f.project,nested,'stale'));
+  const native = prepareNativeDependencies(f.project,f.workspace);
+  const prepared = f.prepare();
+  const trusted = prepareDevelopment({project:f.project,workspace:f.workspace,directory:join(f.root,'trusted'),
+    hostPermissions:{workspace:realpathSync(f.project),full_access:true,revision:1}});
+  for (const [work, receipt] of [[f.workspace,native],[prepared.workspace,prepared],[trusted.workspace,trusted]]) {
+    assert.equal(receipt.skipped_pnpm_links.count,32);
+    assert.equal(receipt.skipped_pnpm_links.examples.length,3);
+    assert.equal(lstatSync(join(work,nested,'stale'),{throwIfNoEntry:false}),undefined);
+    for (let i = 0; i < 31; i++) {
+      assert.equal(lstatSync(join(work,scope,'old-' + i),{throwIfNoEntry:false}),undefined);
+      assert.equal(readlinkSync(join(installed,'old-' + i)),'../../../../packages/old-' + i);
+    }
+    assert.equal(realpathSync(join(work,scope,'helper')),realpathSync(join(work,'packages/helper')));
+    const check = spawnSync(process.execPath,['-e',`require('node:assert/strict').equal(require('./${scope}/helper'),5)`],{cwd:work});
+    assert.equal(check.status,0,check.stderr.toString());
+  }
+  assert.deepEqual(f.prepare().skipped_pnpm_links,prepared.skipped_pnpm_links);
+});
+
+test('strict failures do not leave partial native modules behind for the next attempt', t => {
+  const f = fixture(t), modules = join(f.project,'node_modules');
+  const store = join(modules,'.pnpm/node_modules');
+  mkdirSync(store,{recursive:true});
+  for (const [path,target,error] of [
+    [join(modules,'required'), './missing', /ENOENT/],
+    [join(store,'loop'), 'loop', /ELOOP/],
+    [join(store,'outside'), join(f.root,'missing'), /escapes/],
+    [join(store,'secret'), '../../../.env.private', /protected/]
+  ]) {
+    symlinkSync(target,path);
+    assert.throws(()=>prepareNativeDependencies(f.project,f.workspace),error);
+    assert.equal(lstatSync(join(f.workspace,'node_modules'),{throwIfNoEntry:false}),undefined);
+    assert.equal(readlinkSync(path),target);
+    rmSync(path);
+  }
+  prepareNativeDependencies(f.project,f.workspace);
+  assert.equal(readFileSync(join(f.workspace,'node_modules/lib/index.js'),'utf8'),'module.exports = 42;');
+});
+
+test('an existing dependency tree survives a failed nested copy and pnpm itself stays strict', t => {
+  const f = fixture(t);
+  const existing = join(f.workspace,'node_modules');
+  mkdirSync(existing);
+  writeFileSync(join(existing,'marker'),'keep');
+  const pkg = 'packages/helper/node_modules';
+  mkdirSync(join(f.project,pkg),{recursive:true});
+  symlinkSync('missing',join(f.project,pkg,'required'));
+  assert.throws(()=>prepareNativeDependencies(f.project,f.workspace),/ENOENT/);
+  assert.equal(readFileSync(join(existing,'marker'),'utf8'),'keep');
+  assert.equal(lstatSync(join(f.workspace,pkg),{throwIfNoEntry:false}),undefined);
+  rmSync(join(f.project,pkg,'required'));
+  const toolStore = join(f.root,'toolchain/node_modules/.pnpm');
+  mkdirSync(toolStore,{recursive:true});
+  symlinkSync('missing',join(toolStore,'stale'));
+  assert.throws(f.prepare,/ENOENT/);
 });
 
 test('dependency drift, unsafe links and verification-source changes fail closed', t => {
@@ -317,6 +384,9 @@ test('declared fixture mode changes are tolerated; content and undeclared change
 
 test('real engine verification records dependency provenance and executes the original pnpm scripts in an isolated copy', async t => {
   const f = fixture(t), leader = { role: 'leader', agent: 'codex', session: 'environment-review' };
+  const store = join(f.project, 'node_modules/.pnpm/node_modules');
+  mkdirSync(store,{recursive:true});
+  symlinkSync('../obsolete',join(store,'unused'));
   const engine = new Engine({ dataRoot: f.data, adapters: { available: () => true } }); engine.tick = async () => {};
   t.after(() => engine.ledger.close());
   const run = engine.start({ workspace: f.project, request_key: 'fixture', objective: 'Verify original scripts', writable_paths: ['source.cjs'], acceptance_criteria: ['tests pass'] }, leader);
@@ -326,6 +396,8 @@ test('real engine verification records dependency provenance and executes the or
     while (report.status === 'running') { await new Promise(r => setTimeout(r, 25)); report = await engine.execute(run.id, undefined, { command_id: report.command_id }, leader); }
     assert.equal(report.code, 0, report.stderr || report.error); assert.deepEqual(report.argv, command);
     assert.equal(report.input_hash, report.result_hash); assert.equal(report.verification_environment.kind, 'isolated-development-copy');
+    assert.deepEqual(report.verification_environment.skipped_pnpm_links,
+      {count:1, examples:['node_modules/.pnpm/node_modules/unused']});
     assert.ok(report.verification_environment.dependency_hash);
   }
 });

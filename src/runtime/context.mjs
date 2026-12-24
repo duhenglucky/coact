@@ -37,6 +37,7 @@ export function reportSummary(report) {
     verification_environment: report.verification_environment ? {
       kind: report.verification_environment.kind, dependency_hash: report.verification_environment.dependency_hash,
       dependency_contract: report.verification_environment.dependency_contract, pnpm_version: clipText(report.verification_environment.pnpm_version, 80),
+      ...(report.verification_environment.skipped_pnpm_links ? { skipped_pnpm_links_count:report.verification_environment.skipped_pnpm_links.count } : {}),
       dependency_source:report.verification_environment.dependency_source,dependency_setup:report.verification_environment.dependency_setup,
       backend: report.verification_environment.backend, network_mode: report.verification_environment.network_mode,
       full_access: report.verification_environment.full_access, permission_revision: report.verification_environment.permission_revision } : undefined,
