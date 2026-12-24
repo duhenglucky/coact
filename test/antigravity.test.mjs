@@ -139,7 +139,7 @@ if (args.includes('--version')) { console.log('fixture'); process.exit(0); }
 if (args.includes('--help')) { console.error('--json-schema --input-format --output-format --no-server --disable-slash-commands --mode'); process.exit(0); }
 const emit = value => console.log(JSON.stringify(value));
 const agy = args.includes('--json-schema');
-const input = fs.readFileSync(0,'utf8');
+require('node:readline').createInterface({input:process.stdin}).once('line',input=>{
 if (agy) {
   assert.equal(args.includes('--dangerously-skip-permissions'),false);
   assert.equal(args[args.indexOf('--mode')+1],'accept-edits');
@@ -163,6 +163,7 @@ const timer = setInterval(() => {
     structured_output:{decision:'request_review',summary:'Module zero ready'},
     usage:{input_tokens:123,cache_read_tokens:95,output_tokens:40,thinking_tokens:20}}});
 },20);
+});
 `, {mode:0o755});
   for (const key of ['COACT_ANTIGRAVITY_PATH','COACT_CLAUDE_PATH']) override(t,key,fixture);
   const adapters = new Adapters(), launch = adapters.launch.bind(adapters);
@@ -230,8 +231,88 @@ test('Antigravity cannot hand off an unconfirmed, failed or mismatched result', 
   for (const structured_output of [undefined,{decision:'blocked',summary:'no access'}]) {
     const session = create();
     session.observe(init);
-    session.observe({event:'result',result:{...result,structured_output}});
+    const answer = {event:'result',result:{...result,structured_output}};
+    const action = session.observe(answer);
+    if (!structured_output) {
+      assert.ok(action.next);
+      assert.equal(session.observe(answer).done,true);
+    } else assert.equal(action.done,true);
     assert.match(session.failure(),/未提交验收/);
   }
   assert.equal(submissions,0);
 });
+
+for (const scenario of ['confirm draft','empty twice','blocked','new document','preserve existing','exit nonzero']) {
+  test('Antigravity stream handoff: '+scenario, async t => {
+    const root = mkdtempSync(join(tmpdir(),'coact-stream-'));
+    const workspace = join(root,'project'), dataRoot = join(root,'data'), bin = join(root,'agy');
+    mkdirSync(workspace);
+    writeFileSync(join(workspace,'seed.txt'),'baseline');
+    if (scenario === 'preserve existing') writeFileSync(join(workspace,'review.md'),'original');
+    writeFileSync(bin,`#!/usr/bin/env node
+const assert = require('node:assert/strict');
+if (process.argv.includes('--version')) {console.log('fixture'); process.exit(0);}
+if (process.argv.includes('--help')) {console.log('--json-schema --input-format --output-format --no-server --disable-slash-commands --mode'); process.exit(0);}
+const scenario = ${JSON.stringify(scenario)};
+let round = 0;
+const emit = event => console.log(JSON.stringify(event));
+const conversation_id = 'one-session';
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const prompt = JSON.parse(line).message.content;
+  assert.ok(++round <= 2);
+  if (round === 1) {
+    emit({event:'init',conversation_id,init:{cwd:process.cwd()}});
+    emit({event:'step_update',step_update:{state:'DONE',step_type:'read_file',text_delta:'PRIVATE_STEP'}});
+  } else assert.ok(prompt.includes('request_review'));
+  const receipt = {decision:'request_review',summary:'Reviewed'};
+  let result = {structured_output:receipt};
+  if (scenario === 'confirm draft') result = round === 1 ? {response:'管道静默不能证明进程卡住。'}
+    : {response:JSON.stringify({...receipt,use_previous_reply:true})};
+  if (scenario === 'blocked') result = {structured_output:{decision:'blocked',summary:'permission denied'}};
+  if (['new document','exit nonzero','preserve existing'].includes(scenario)) receipt.document = 'New text';
+  if (scenario === 'exit nonzero') process.exitCode = 5;
+  emit({event:'result',result:{conversation_id,status:'SUCCESS',usage:{input_tokens:round*10,output_tokens:round},...result}});
+});`,{mode:0o755});
+    override(t,'COACT_ANTIGRAVITY_PATH',bin);
+    const engine = new Engine({dataRoot,adapters:new Adapters()});
+    engine.tick = async () => {};
+    t.after(async () => {
+      for (const child of engine.children.values()) child.child?.kill();
+      for (let i=0;i<100 && engine.children.size;i++) await new Promise(r=>setTimeout(r,20));
+      engine.ledger.close();
+      rmSync(root,{recursive:true,force:true});
+    });
+    const leader={role:'leader',agent:'codex',session:'test'};
+    setProjectPermissions(workspace,{full_access:true,expected_revision:0},dataRoot);
+    const {id}=engine.start({workspace,request_key:scenario,executor:'antigravity',delivery:'patch',
+      objective:'review',writable_paths:['review.md'],acceptance_criteria:['provide review']},leader);
+    for (let i=0;i<250;i++) {
+      await Engine.prototype.tick.call(engine);
+      if (!engine.children.size && ['failed','review_requested','attention'].includes(engine.ledger.read(id).tasks[0].state)) break;
+      await new Promise(r=>setTimeout(r,20));
+    }
+    const run=engine.ledger.read(id), task=run.tasks[0];
+    const events=engine.ledger.events(id);
+    const ofType=type=>events.filter(e=>e.type===type);
+    const turns=['confirm draft','empty twice','preserve existing'].includes(scenario)?2:1;
+    assert.equal(ofType('session.started').length,1);
+    assert.equal(ofType('handoff.reply').length,turns,run.last_error);
+    assert.equal(ofType('handoff.followup').length,turns-1);
+    assert.ok(!JSON.stringify(events).includes('PRIVATE_STEP'));
+    assert.equal(ofType('adapter.usage').at(-1).payload.usage.totals.input_tokens,turns===2?30:10);
+    if (scenario === 'confirm draft' || scenario === 'new document') {
+      assert.equal(task.state,'review_requested',run.last_error);
+      assert.equal(ofType('review.requested').length,1);
+      const value=engine.artifact({run_id:id,task_id:task.id,request_id:task.request_id,
+        artifact_hash:task.artifacts.at(-1).digest,path:'review.md'},leader);
+      assert.equal(value.content,scenario==='confirm draft'?'管道静默不能证明进程卡住。':'New text');
+      assert.equal(task.reviews.length,0);
+    } else {
+      assert.equal(task.state,'failed');
+      assert.equal(task.artifacts.length,0);
+      assert.equal(ofType('review.requested').length,0);
+    }
+    if (scenario==='preserve existing') assert.equal(readFileSync(join(task.workspace,'review.md'),'utf8'),'original');
+    else assert.equal(existsSync(join(workspace,'review.md')),false);
+  });
+}

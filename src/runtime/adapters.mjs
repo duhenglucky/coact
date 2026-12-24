@@ -206,9 +206,19 @@ export class Adapters {
           const event = JSON.parse(line);
           usage.observe(event);
           if (agy) {
-            try { agy.observe(event); }
-            catch (error) { lastError ||= error.message; }
-            // Never persist raw model text, thought streams or echoed contracts.
+            if (lastError) continue;
+            try {
+              const action = agy.observe(event);
+              if (action?.next) {
+                if (!child.stdin.writable) throw Error('Antigravity closed before the follow-up');
+                usage.nextTurn();
+                child.stdin.write(action.next);
+              } else if (action?.done) child.stdin.end();
+            } catch (error) {
+              lastError ||= error.message;
+              child.stdin.end();
+            }
+            // The session emits only bounded final replies, never raw CLI streams.
             continue;
           }
           if (observeStream(event)) continue;
@@ -231,12 +241,22 @@ export class Adapters {
             lastError = failure;
             onEvent({ type: 'adapter.error', message: lastError });
           }
-        } catch { log(out, JSON.stringify({ type: 'adapter.stream_warning', message: 'Unreadable native event omitted' }) + '\n', 'out'); }
+        } catch {
+          if (agy && line.trim()) {
+            lastError ||= 'Antigravity 返回了无法解析的事件';
+            child.stdin.end();
+          }
+          log(out, JSON.stringify({ type: 'adapter.stream_warning', message: 'Unreadable native event omitted' }) + '\n', 'out');
+        }
       }
     };
     child.stdout.on('data', chunk => {
-      buffer += decoder.write(chunk); if (buffer.length > 2 * 1024 * 1024) buffer = '';
+      buffer += decoder.write(chunk);
       parseLines();
+      if (buffer.length > 2 * 1024 * 1024) {
+        buffer = '';
+        if (agy) { lastError ||= 'Antigravity 返回的单条事件过大'; child.stdin.end(); }
+      }
     });
     child.stdout.once('end', () => {
       buffer += decoder.end();
@@ -247,12 +267,17 @@ export class Adapters {
     const finish = (code, reason) => { if (settled) return; settled = true; usage.finish({ code });
       if (agy) {
         lastError ||= agy.failure();
+        if (code !== 0 && !lastError) lastError = reason || 'Antigravity 异常退出，退出码 ' + code;
         if (lastError) onEvent({type:'adapter.error',message:lastError});
       } else if (native) onEvent({ type: 'adapter.native_summary', tool_counts: toolCounts, source: 'native tool requests; not independent verification' });
       out.end(); err.end(); onExit({ code, reason: lastError || reason }); };
     child.once('error', error => finish(-1, error.message)); child.once('close', (code, signal) => finish(code, signal || ''));
-    child.stdin.on('error', () => {});
-    child.stdin.end(agy ? agy.stdin : native ? NATIVE_EXECUTOR_PROMPT : role === 'reviewer'
+    child.stdin.on('error', () => {
+      if (agy && agy.failure()) lastError ||= 'Antigravity 输入通道已关闭，无法继续交接';
+    });
+    // Keep stdin open across results so a missing receipt can be corrected in-place.
+    if (agy) child.stdin.write(agy.stdin);
+    else child.stdin.end(native ? NATIVE_EXECUTOR_PROMPT : role === 'reviewer'
       ? 'You are the independent reviewer in a Coact managed session. Use only coact_worker MCP. Call get_assignment. Use read_context to fully read any truncated contract/review, fetch reports by ID and follow next_offset until null. Inspect the full actual changed files, independently verify the acceptance criteria, then call review with the exact request and artifact hash and independent evidence IDs. Use action changes if there is a concrete defect. Never approve your own implementation or infer success from worker claims. Finish after the review is recorded.'
       : 'You are a Coact executor. Use only coact_worker MCP tools. First call get_assignment. The latest previous_reviews notes are the primary instructions for rework; repair those concrete defects before repeating old tests. If contract_truncated or notes_truncated, read_context contract/reviews and follow next_offset until null BEFORE working. Use read_context files/reports for full indexes and logs. A sandbox_environment failure is not a code failure or success; record it once and use compatible checks without bypassing isolation. Read progressively: search with read_file query, read matching line ranges, batch related files with files, or request limit=30000 for necessary complete source. Keep digests and use if_digest for unchanged files. Before submitting, get_assignment again to check supplementary messages; read_context messages for full notes. Do not repeat unchanged successful checks or known blocked operations. Read relevant files, implement the task via write_file within writable_paths, verify via the sandboxed verify tool, and submit a concise summary. If verify returns running, keep querying verify with command_id only until completed; do not restart it or submit while it runs. There is no task execution time limit. If verify returns approval_required, do not claim it ran or try another route; either continue independent work or finish with the task awaiting user approval. No external tools, other agents, native edits, commands or network. Do not write native-agent memory or files outside the assigned writable paths. Submission explicitly requests the leader to review. Keep the submission summary below 3000 characters (the enforced maximum is 4000 characters); include the API names, test outcomes and blockers concisely. Finish only after submit confirms.');
     return { child, pid: child.pid, stamp: processStamp(child.pid), agent, role, execution_mode: native ? NATIVE_EXECUTION : PROXY_EXECUTION };

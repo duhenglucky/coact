@@ -62,3 +62,13 @@ test('task drill-down isolates its handoffs, includes its approval receipts and 
   assert.throws(() => taskHandoff(run, 'missing'), /Unknown task/);
   assert.ok(HANDOFF_EVENT_TYPES.includes('verification.completed'));assert.ok(!HANDOFF_EVENT_TYPES.includes('file.read'));
 });
+
+test('Antigravity follow-up and replies remain visible without inventing a review request', () => {
+  const events = ['task.assigned','task.claimed','handoff.reply','handoff.followup','handoff.reply','adapter.error']
+    .map((type, index) => event(index+1,type,{task_id:'review',message:'reply '+index}));
+  const stages = handoffStages({status:'attention',events:events.filter(e=>HANDOFF_EVENT_TYPES.includes(e.type))});
+  assert.deepEqual(stages.flatMap(stage=>stage.interactions),events);
+  assert.ok(stages.some(stage=>stage.key==='followup'));
+  assert.ok(stages.some(stage=>stage.key==='reply' && stage.event.seq===5));
+  assert.ok(!stages.some(stage=>stage.key==='submission'));
+});

@@ -82,6 +82,10 @@ max_parallel=2，background_review=false，delivery=patch。并行派发两个�
 
 成功后在同一个协作 ID 下应看到两条交接记录和整体验收结论。某一项失败时，保留另一项成果，按原协作 ID 排查。不要重新创建整个协作。
 
+## 让 Antigravity 参与方案讨论
+
+在 Codex 里明确要求 Antigravity 把意见写入指定的 Markdown 文件，并选择 `delivery=patch`。只指定一个新的 `.md` 或 `.txt` 文件时，Antigravity 可在正式提交中返回正文，由 Coact 在隔离工作区保存文件。缺少有效提交时会在原会话追问一次。若只看到了文字意见，先核实交付状态，避免重复派发。[复制首轮讨论、第二轮追问和排查指令](usage.md#开发文档与讨论)
+
 ## 排查
 
 | 现象 | 先做什么 |

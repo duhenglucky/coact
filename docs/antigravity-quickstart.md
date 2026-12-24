@@ -69,6 +69,20 @@ node --test greet.test.mjs sum.test.mjs
 
 以后可以在任意业务项目新建聊天，直接说“使用 Coact”，指定执行器、需求和验收条件。无需每个项目重新安装。
 
+## 让两位执行器独立评议方案
+
+在 Antigravity 中可以直接发送下面的需求。两个子任务各交一份讨论稿，由当前聊天汇总。
+
+```text
+用 Coact 组织一次方案评议。Codex CLI 只写 review-codex.md，
+Claude Code 只写 review-claude.md。各自依据项目源码说明推荐方案、反例和兼容性风险。
+两项都用 coact_proxy，max_parallel=2，background_review=false，delivery=patch。
+你分别核对引用，独立运行两份文件的非空和章节检查，完成子任务与整体验收，
+在当前聊天汇总共识、分歧和待决问题，返回补丁位置，不修改项目源码。
+```
+
+如果想由 Codex 主持、Antigravity 回答，请看[首轮讨论和多轮追问](usage.md#开发文档与讨论)。
+
 ## 排查
 
 - **配置写入失败**　如果安装器报告 JSON 无效、同名服务或 Skill 冲突，先检查报错的配置，保留已有内容，解决冲突再重试。不要直接覆盖整份 MCP 配置。

@@ -28,6 +28,7 @@ function combine(rows) {
 // Codex completed-turn samples are additive, keyed by turn, never by token count.
 export function createUsageObserver(agent, emit) {
   let model = null, turn = 0, terminal = false, ended = false, resultRows = null, cost = null, failed = false;
+  let missingUsage = false;
   let result = false, includesSubagents = false, last = '';
   const completedTurns = new Set();
   const samples = new Map();
@@ -43,12 +44,18 @@ export function createUsageObserver(agent, emit) {
     if (cost !== null) totals.estimated_cost_usd = cost;
     const reported = models.length > 0 && models.every(row => row.input_tokens !== null && row.output_tokens !== null);
     const missingTurns = agent === 'codex' && turn > completedTurns.size;
-    const snapshot = { version: 1, agent, source: 'native-reported', coverage: terminal && ended && reported && !failed && !missingTurns && (agent !== 'claude-code' || includesSubagents) ? 'reported' : models.length ? 'partial' : 'unknown',
+    const snapshot = { version: 1, agent, source: 'native-reported', coverage: terminal && ended && reported && !missingUsage && !failed && !missingTurns && (agent !== 'claude-code' || includesSubagents) ? 'reported' : models.length ? 'partial' : 'unknown',
       finished: ended, includes_native_subagents: includesSubagents, totals, models };
     const encoded = JSON.stringify(snapshot);
     if (encoded !== last) { last = encoded; emit({ type: 'adapter.usage', usage: snapshot }); }
   }
   return {
+    nextTurn() {
+      if (agent === 'antigravity' && terminal && !ended) {
+        terminal = false;
+        publish();
+      }
+    },
     observe(event) {
       if (agent === 'codex') {
         if (event.type === 'turn.started') { turn++; terminal = false; }
@@ -68,10 +75,10 @@ export function createUsageObserver(agent, emit) {
         const u = event.result?.usage;
         failed = event.result?.status !== 'SUCCESS';
         if (u && (!failed || u.input_tokens || u.output_tokens)) {
-          resultRows = [{model:modelName(event.result.model) ?? model,input_tokens:count(u.input_tokens),
+          samples.set(++turn, {model:modelName(event.result.model) ?? model,input_tokens:count(u.input_tokens),
             output_tokens:count(u.output_tokens),cache_read_tokens:count(u.cache_read_tokens),
-            cache_write_tokens:null,reasoning_tokens:count(u.thinking_tokens),estimated_cost_usd:null}];
-        }
+            cache_write_tokens:null,reasoning_tokens:count(u.thinking_tokens),estimated_cost_usd:null});
+        } else missingUsage = true;
         publish();
       } else if (agent === 'claude-code') {
         if (event.type === 'system' && event.subtype === 'init') model = modelName(event.model);

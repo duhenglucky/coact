@@ -1,4 +1,5 @@
 import { canCloseReview, reviewFollowup } from './closure.mjs';
+import { responsePath } from './antigravity.mjs';
 import { advanceRun } from './scheduler.mjs';
 import { cleanTitle, displayTitle } from '../../web/titles.js';
 import { randomUUID } from 'node:crypto';
@@ -634,7 +635,28 @@ export class Engine {
       if (this.commands.has(run.id + '/' + task.id)) throw new Error('Wait for active verification');
       if (executionMode(task) === NATIVE_EXECUTION) {
         if (!projectPermissions(run.workspace, this.root).full_access) throw new Error('Native execution Full access grant is no longer active');
-        const source_hash = manifestHash(manifest(task.workspace));
+        const agySubmission = cap.agent === 'antigravity' && !task.native_submission;
+        const path = agySubmission && responsePath(run, task);
+        if (path && input.document !== undefined) {
+          if (typeof input.document !== 'string' || !input.document.trim() || Buffer.byteLength(input.document) > 2*1024*1024)
+            throw Error('Invalid Antigravity document');
+          const target = safePath(task.workspace,path);
+          if (existsSync(target)) {
+            if (!lstatSync(target).isFile() || readFileSync(target,'utf8') !== input.document)
+              throw Error('Antigravity 同时返回了不同的文件和正文，已保留工作区，需核对后再提交');
+          } else {
+            mkdirSync(dirname(target),{recursive:true});
+            writeFileSync(safePath(task.workspace,path),input.document,{flag:'wx',mode:0o644});
+          }
+        }
+        const snapshot = manifest(task.workspace);
+        if (agySubmission) {
+          const hasArtifact = path
+            ? snapshot[path] && readFileSync(safePath(task.workspace,path),'utf8').trim()
+            : changes(task.base,snapshot).length;
+          if (!hasArtifact) return {status:'missing_artifact'};
+        }
+        const source_hash = manifestHash(snapshot);
         if (task.native_submission) {
           if (task.native_submission.source_hash !== source_hash) throw new Error('Native source changed after submission; stop work and request retry');
           return { status: 'submission_pending_exit', duplicate: true, next_action: 'Exit immediately; do not edit or start commands.' };
@@ -1449,15 +1471,17 @@ export class Engine {
         if (skipped) this.ledger.event(run.id, 'coact', run.leader, 'dependencies.links_skipped',
           { task_id:task.id, attempt_id:attempt, ...skipped });
       }
+      const textTarget = agent === 'antigravity' && role === 'executor' && responsePath(run, task);
       const handle = this.adapters.launch({ agent, workspace: task.workspace, directory, token, dataRoot: this.root, role, effort: run.effort,
         project: run.workspace, execution_mode: mode,
         ...(agent === 'antigravity' && role === 'executor' ? {
           assignment: {task_id:task.id,objective:task.objective,writable_paths:task.writable_paths,
+            response_path:textTarget && !existsSync(safePath(task.workspace,textTarget)) ? textTarget : undefined,
             acceptance_criteria:task.criteria,verification_commands:task.verification_commands,
             gates:task.verification_plan?.gates?.filter(g=>g.layer==='V1'),
             previous_review:task.reviews?.at(-1)?.notes,messages:this.ledger.messages(run.id,task.id)},
           onClaim: () => this.claim(this.ledger.authorize(token)),
-          onSubmit: summary => this.submit(this.ledger.authorize(token), {summary})
+          onSubmit: (summary, document) => this.submit(this.ledger.authorize(token), {summary, document})
         } : {}),
         onEvent: data => {
           if (data.type === 'adapter.usage') {
@@ -1467,7 +1491,9 @@ export class Engine {
             const latest = this.ledger.read(run.id), worker = this.task(latest, task.id)[role === 'executor' ? 'worker' : 'review_worker'];
             if (worker?.attempt === attempt) { worker.native_session = data.session_id; this.ledger.save(latest); }
           }
-          this.ledger.event(run.id, agent, run.leader, data.type, { task_id: task.id, role, attempt_id: attempt, ...data });
+          const followup = data.type === 'handoff.followup';
+          this.ledger.event(run.id, followup ? 'coact' : agent, followup ? agent : run.leader, data.type,
+            { task_id: task.id, role, attempt_id: attempt, ...data });
         },
         onExit: result => this.exited(run.id, task.id, role, key, result) });
       this.children.set(key, handle);

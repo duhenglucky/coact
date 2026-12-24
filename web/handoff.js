@@ -1,6 +1,7 @@
 // A compact, deterministic view of persisted events. Every event stays available
 // under exactly one stage; the projection never invents a conversation or result.
 export const HANDOFF_EVENT_TYPES = Object.freeze([
+  'handoff.reply', 'handoff.followup', 'adapter.error',
   'task.assigned', 'task.claimed', 'task.retry_requested', 'task.contract_changed',
   'review.requested', 'review.started', 'review.accepted', 'review.changes_requested',
   'approval.requested', 'approval.approved', 'approval.denied', 'leader.resumed',
@@ -29,6 +30,8 @@ export function handoffStages(run, time = Date.now()) {
 
   add('assignment', '分派任务', first('task.assigned'));
   add('execution', '接单并实现', first('task.claimed'));
+  add('reply', '执行器回复', last(event => event.type === 'handoff.reply'));
+  add('followup', '请求补交', last(event => event.type === 'handoff.followup'));
   add('rework', '验收与返工', last(event => event.type === 'review.changes_requested'));
   add('submission', '提交成果', last(event => event.type === 'review.requested' && event.payload?.task_id !== '$run'));
   const review = last(event => ['review.started', 'review.accepted'].includes(event.type)
@@ -52,7 +55,7 @@ export function handoffStages(run, time = Date.now()) {
   // Keep exceptional decisions visible; acknowledgement is the first thing to
   // fold away when a long task has both a pending decision and a later outcome.
   while (stages.length > 6) {
-    const index = ['execution', 'submission', 'assignment'].map(key => stages.findIndex(stage => stage.key === key)).find(index => index >= 0) ?? -1;
+    const index = ['execution', 'followup', 'reply', 'submission', 'assignment'].map(key => stages.findIndex(stage => stage.key === key)).find(index => index >= 0) ?? -1;
     if (index < 0) break;
     stages.splice(index, 1);
   }
